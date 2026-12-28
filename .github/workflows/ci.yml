@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Run pytest suite
+        run: uv run --group dev pytest -v
+      - name: Build static dist bundle
+        run: uv run python scripts/build_dist.py
+      - name: Verify prebuilt data budgets
+        run: |
+          test -f dist/data/meridian_ops.sqlite
+          SIZE=$(wc -c < dist/data/preview_kpis.json)
+          echo "preview_kpis.json bytes: $SIZE"
+          test "$SIZE" -lt 15360

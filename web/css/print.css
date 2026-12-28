@@ -1,0 +1,23 @@
+/* Print stylesheet — clean A4 executive brief foundation */
+@media print {
+  .topbar, .rail, .bottom-nav, .intro-banner, .tour-bar, .overlay, .toast, .btn {
+    display: none !important;
+  }
+  .app-shell {
+    display: block;
+  }
+  .main-content {
+    padding: 0;
+    max-width: 100%;
+  }
+  .card, .impact-strip {
+    box-shadow: none;
+    break-inside: avoid;
+    border-color: #d0d0d0;
+  }
+  body {
+    background: #ffffff;
+    color: #111111;
+    font-size: 11px;
+  }
+}

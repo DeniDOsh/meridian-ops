@@ -1,0 +1,11 @@
+dist/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.coverage
+htmlcov/

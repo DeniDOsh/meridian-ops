@@ -152,12 +152,21 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
             kpis["fill_rate_pct"] = row_h["fill_rate_pct"]
             kpis["annual_revenue_eur"] = row_h["annual_revenue_eur"]
             kpis["working_capital_eur"] = row_h["working_capital_eur"]
+            kpis["excess_inventory_eur"] = row_h["excess_inventory_eur"]
             kpis["stockout_risk_30d_eur"] = row_h["stockout_risk_30d_eur"]
             kpis["stockout_risk_skus"] = row_h["stockout_risk_skus"]
             kpis["reorder_due_skus"] = row_h["reorder_due_skus"]
             kpis["open_exceptions_count"] = row_h["open_exceptions"]
-            kpis["stockout_risk_avoided_eur"] = round(float(row_h["stockout_risk_30d_eur"]) * 0.62, 2)
-            kpis["working_capital_freed_eur"] = round(float(row_h["working_capital_eur"]) * 0.075, 2)
+            twm_hub = conn.execute(
+                """
+                SELECT COUNT(*), COALESCE(ROUND(SUM(exposure_eur), 2), 0.0)
+                FROM v_three_way_match
+                WHERE hub_code = ? AND match_status IN ('PRICE_HOLD', 'QTY_HOLD', 'NO_GR_HOLD')
+                """,
+                (hub,),
+            ).fetchone()
+            kpis["three_way_holds_count"] = int(twm_hub[0])
+            kpis["three_way_exposure_eur"] = float(twm_hub[1])
         monthly = _rows_dicts(
             conn.execute(
                 "SELECT * FROM v_monthly_demand_trend WHERE hub_code = ? ORDER BY month ASC",
@@ -184,8 +193,8 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
         "touchless_po_rate_pct": net_kpis.get("touchless_po_rate_pct", 0.0),
         "exceptions_auto_caught": net_kpis.get("exceptions_auto_caught", 0),
         "est_hours_saved_wk": net_kpis.get("est_hours_saved_wk", 0.0),
-        "stockout_risk_avoided_eur": kpis.get("stockout_risk_avoided_eur", 0.0),
-        "working_capital_freed_eur": kpis.get("working_capital_freed_eur", 0.0),
+        "three_way_exposure_eur": kpis.get("three_way_exposure_eur", 0.0),
+        "excess_inventory_eur": kpis.get("excess_inventory_eur", 0.0),
         "avg_forecast_mape_pct": net_kpis.get("avg_forecast_mape_pct", 0.0),
     }
 

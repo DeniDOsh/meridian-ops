@@ -28,6 +28,14 @@ from meridian.db import get_connection  # noqa: E402
 from meridian.seed import seed_database  # noqa: E402
 
 FORBIDDEN_ROOT_RE = re.compile(r"""(?:src|href|fetch\(|importScripts\()\s*["']/(?:data|py|sql|js|css)/""")
+FORBIDDEN_TRACKERS = (
+    "fonts.googleapis.com",
+    "fonts.gstatic.com",
+    "googletagmanager",
+    "google-analytics",
+    "goatcounter",
+    "cloudflareinsights",
+)
 
 
 def build() -> None:
@@ -109,14 +117,26 @@ def build() -> None:
     if len(preview_bytes) >= 15360:
         raise RuntimeError(f"preview_kpis.json exceeds 15 KB budget: {len(preview_bytes)} bytes")
 
-    # 5. Assert zero root-absolute asset URLs inside HTML/JS
+    # 5. Assert zero root-absolute asset URLs and zero third-party trackers/font CDNs inside dist/
     violations: list[str] = []
-    for path in list(DIST_DIR.glob("*.html")) + list((DIST_DIR / "js").glob("*.js")):
+    tracker_hits: list[str] = []
+    scan_files = (
+        list(DIST_DIR.glob("*.html"))
+        + list((DIST_DIR / "js").glob("*.js"))
+        + list((DIST_DIR / "css").glob("*.css"))
+    )
+    for path in scan_files:
         text = path.read_text(encoding="utf-8")
-        if FORBIDDEN_ROOT_RE.search(text):
-            violations.append(str(path.relative_to(DIST_DIR)))
+        rel = str(path.relative_to(DIST_DIR))
+        if path.suffix in (".html", ".js") and FORBIDDEN_ROOT_RE.search(text):
+            violations.append(rel)
+        for tracker in FORBIDDEN_TRACKERS:
+            if tracker in text:
+                tracker_hits.append(f"{rel}: {tracker}")
     if violations:
         raise RuntimeError(f"Forbidden root-absolute URLs found in: {violations}")
+    if tracker_hits:
+        raise RuntimeError(f"Zero-tracking violation(s) found in dist/: {tracker_hits}")
 
     print(
         f"Built dist/ OK | DB: {db_path.stat().st_size / 1024:.1f} KB "

@@ -20,27 +20,27 @@
 
   const TOUR_STEPS = [
     {
-      label: "Step 1 of 4 · Executive BI & Impact ROI",
+      label: "Step 1 of 4 · Executive BI & Impact Strip",
       view: "bi",
-      text: "Welcome to Meridian Ops — real Python 3.12 + SQLite running in your browser with zero servers and zero tracking. Above the KPIs, the Automation Impact Strip shows modeled ROI across Rotterdam, Eindhoven & Antwerp.",
+      text: "Meridian Ops runs real Python 3.12 + SQLite in your browser with no backend server and no tracking. The Impact Strip reports live SQL counts for touchless POs, caught exceptions, triage time, held invoices, and excess stock.",
     },
     {
       label: "Step 2 of 4 · Live View SQL Transparency",
       view: "bi",
       openDrawer: "v_executive_kpis",
-      text: "Every KPI and chart exposes its exact SQL view (CTEs, window functions, dynamic Safety Stock UDFs). Click 'Open in SQL Workbench' to inspect or tweak it directly.",
+      text: "Every KPI and chart links to its backing SQL view (CTEs, window functions, dynamic Safety Stock UDFs). Click 'Open in SQL Workbench' to inspect or edit it directly.",
     },
     {
       label: "Step 3 of 4 · Interactive SQL Workbench",
       view: "sql",
       queryId: "Q05",
-      text: "Explore all 16 OLTP tables (including supplier_invoices 3-Way Match & sku_forecasts) and 10 views. Here is Q05 showing live Three-Way Match invoice holds.",
+      text: "Explore all 16 tables (including supplier_invoices 3-Way Match and sku_forecasts) and 10 views. Here is Q05 showing live Three-Way Match invoice holds.",
     },
     {
       label: "Step 4 of 4 · Read-Only Security Authorizer",
       view: "sql",
       testDelete: true,
-      text: "The SQL Workbench wraps SQLite in a Python authorizer that blocks DELETE, DROP, ALTER, and ATTACH statements. Click 'Test Security: Run DELETE' (or Watch it run now!) — safe by design.",
+      text: "The SQL Workbench wraps SQLite in a Python authorizer that blocks DELETE, DROP, ALTER, and ATTACH statements. Executing DELETE below triggers a clean SQL_FORBIDDEN block.",
     },
   ];
 
@@ -107,16 +107,20 @@
     const txt = document.getElementById("cdnNoticeText");
     if (box && txt) {
       txt.textContent = message;
-      box.style.display = "block";
+      box.classList.add("is-visible");
+      box.classList.remove("initial-hidden");
     }
   }
 
   function hideCdnNotice() {
     const box = document.getElementById("cdnNotice");
-    if (box) box.style.display = "none";
+    if (box) {
+      box.classList.remove("is-visible");
+      box.classList.add("initial-hidden");
+    }
   }
 
-  // Render Executive BI + ROI + Table
+  // Render Executive BI + Impact Strip + Table
   function renderExecutiveBi(bi) {
     if (!bi) return;
     state.execBi = bi;
@@ -127,12 +131,12 @@
     setText("asOfBadge", `Data as of ${k.as_of_date || "…"}`);
     setText("hubPillActive", bi.hub_code === "ALL" || !bi.hub_code ? "Scope: All Hubs (RTM · EIN · ANR)" : `Scope: Hub ${bi.hub_code}`);
 
-    // Impact ROI strip
+    // Auditable Automation Impact Strip
     setText("roiTouchless", `${Number(roi.touchless_po_rate_pct || 0).toFixed(1)}%`);
     setText("roiExceptions", String(roi.exceptions_auto_caught ?? 0));
     setText("roiHours", `${Number(roi.est_hours_saved_wk || 0).toFixed(1)} h`);
-    setText("roiRiskAvoided", fmtEurShort(roi.stockout_risk_avoided_eur));
-    setText("roiWcFreed", fmtEurShort(roi.working_capital_freed_eur));
+    setText("roiTwmProtected", fmtEurShort(roi.three_way_exposure_eur));
+    setText("roiExcessEur", fmtEurShort(roi.excess_inventory_eur));
 
     // Core ERP KPIs
     setText("kpiFillRate", `${Number(k.fill_rate_pct || 0).toFixed(2)}%`);
@@ -143,7 +147,7 @@
     setText("kpiRiskSkus", `${k.stockout_risk_skus ?? 0} SKU×Hubs`);
     setText("kpiWorkingCap", fmtEurShort(k.working_capital_eur));
     setText("kpiExcessSkus", `${k.excess_skus ?? 0} excess items`);
-    setText("kpiMape", `MAPE ${Number(k.avg_forecast_mape_pct || 0).toFixed(1)}%`);
+    setText("kpiWape", `WAPE ${Number(k.avg_forecast_mape_pct || 0).toFixed(1)}%`);
     setText("kpiExceptions", String(k.open_exceptions_count ?? 0));
     setText("kpiCritExc", `${k.open_critical_exceptions ?? 0} critical`);
     setText("kpiTwmHolds", `${k.three_way_holds_count ?? 0} 3-way`);
@@ -282,10 +286,12 @@
     const expBtn = document.getElementById("btnExportSqlCsv");
 
     const sql = sqlOverride !== undefined ? sqlOverride : editor.value;
-    errBox.style.display = "none";
+    errBox.classList.remove("is-visible");
+    errBox.classList.add("initial-hidden");
     if (!state.engineReady) {
-      errBox.textContent = "Python SQLite engine is still booting — please wait a second and retry.";
-      errBox.style.display = "block";
+      errBox.textContent = "Python SQLite engine is still booting. Please wait a second and retry.";
+      errBox.classList.remove("initial-hidden");
+      errBox.classList.add("is-visible");
       return;
     }
 
@@ -296,7 +302,8 @@
       state.lastQueryResult = null;
       expBtn.disabled = true;
       errBox.textContent = `[${resp.error.code}] ${resp.error.message}`;
-      errBox.style.display = "block";
+      errBox.classList.remove("initial-hidden");
+      errBox.classList.add("is-visible");
       metaBar.textContent = `Blocked/failed in ${resp.meta && resp.meta.elapsed_ms ? resp.meta.elapsed_ms : 0} ms`;
       head.textContent = "";
       body.textContent = "";
@@ -517,11 +524,11 @@
     // Intro strip dismiss state
     const intro = document.getElementById("introBanner");
     if (localStorage.getItem("meridian_intro_dismissed") === "1" && intro) {
-      intro.style.display = "none";
+      intro.classList.add("is-dismissed");
     }
     const dismissIntro = () => {
       localStorage.setItem("meridian_intro_dismissed", "1");
-      if (intro) intro.style.display = "none";
+      if (intro) intro.classList.add("is-dismissed");
     };
     document.getElementById("btnDismissIntro")?.addEventListener("click", dismissIntro);
     document.getElementById("btnIntroExplore")?.addEventListener("click", dismissIntro);
@@ -557,7 +564,7 @@
       } else {
         state.tourIndex = -1;
         renderTourStep();
-        toast("Tour complete — feel free to query SQLite!");
+        toast("Tour finished.");
       }
     });
 
@@ -591,7 +598,7 @@
       roleSel.addEventListener("change", () => {
         state.activeRole = roleSel.value;
         localStorage.setItem("meridian_role", state.activeRole);
-        toast(`Active role: ${state.activeRole} (SoD gates activate in v0.2)`);
+        toast(`Active role: ${state.activeRole}`);
       });
     }
 
@@ -689,13 +696,21 @@
       if (e.target.id === "contactModalOverlay") closeOverlay("contactModalOverlay");
     });
     document.getElementById("btnContactCopyPitch")?.addEventListener("click", async () => {
-      const pitch = "Meridian Ops — Live Python + SQL Supply Chain Control Tower (Pyodide + SQLite WASM, zero tracking): 16 tables, 10 analytical views, 3-Way Match, Forecasting & Maker-Checker SoD.";
+      const pitch = "Meridian Ops: Live Python + SQL Supply Chain Control Tower (Pyodide + SQLite WASM, zero tracking) with 16 tables, 10 analytical views, dynamic 3-Way Match, weekly SES forecasting (WAPE), and read-only SQL Workbench.";
       try {
         await navigator.clipboard.writeText(pitch);
         toast("1-line summary copied");
       } catch (_err) {
         toast("Copy unavailable in this context");
       }
+    });
+    document.getElementById("btnContactOpenArch")?.addEventListener("click", () => {
+      closeOverlay("contactModalOverlay");
+      openOverlay("archModalOverlay");
+    });
+    document.getElementById("btnContactOpenSql")?.addEventListener("click", () => {
+      closeOverlay("contactModalOverlay");
+      switchView("sql");
     });
 
     document.getElementById("btnResetDemo")?.addEventListener("click", () => openOverlay("resetModalOverlay"));

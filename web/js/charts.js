@@ -9,7 +9,7 @@
     const el = document.getElementById(id);
     if (!el) return null;
     if (typeof window.echarts === "undefined") {
-      el.innerHTML = "";
+      el.textContent = "";
       const fb = document.createElement("div");
       fb.className = "chart-fallback";
       fb.textContent = "Chart renderer unavailable (CDN offline). Data remains accessible in SQL Workbench.";

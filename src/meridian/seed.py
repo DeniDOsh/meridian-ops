@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 import random
-import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,18 +23,18 @@ WAREHOUSES = [
 
 # 8 EU + 4 Asia suppliers; SUP-06 (EU) & SUP-09 (ASIA) deliberately underperform <88% OTIF
 SUPPLIERS = [
-    ("SUP-01", "Rijnmond Fasteners B.V.", "EU", "NL", 4, 0.8, 750, 30, 0.96, "orders@rijnmond-fasteners.example"),
-    ("SUP-02", "Bavaria Hydraulics GmbH", "EU", "DE", 6, 1.1, 1200, 30, 0.95, "dispatch@bavaria-hydraulics.example"),
-    ("SUP-03", "Vlaamse Lagering N.V.", "EU", "BE", 5, 0.9, 900, 30, 0.97, "supply@vlaamse-lagering.example"),
-    ("SUP-04", "Milano Pneumatica S.r.l.", "EU", "IT", 9, 1.8, 1500, 45, 0.92, "export@milanopneumatica.example"),
-    ("SUP-05", "Nordic Sensorik AB", "EU", "SE", 7, 1.2, 1100, 30, 0.95, "sales@nordicsensorik.example"),
-    ("SUP-06", "Silesia SteelWorks Sp. z o.o.", "EU", "PL", 10, 3.2, 1000, 45, 0.77, "ops@silesiasteel.example"),
-    ("SUP-07", "Lyon Safety Equip SAS", "EU", "FR", 6, 1.0, 800, 30, 0.94, "orders@lyonsafety.example"),
-    ("SUP-08", "Dortmund Controls GmbH", "EU", "DE", 5, 0.8, 1000, 30, 0.96, "logistik@dortmund-controls.example"),
-    ("SUP-09", "Ningbo Precision Cast Co.", "ASIA", "CN", 34, 7.5, 3500, 60, 0.72, "export@ningboprecision.example"),
-    ("SUP-10", "Taichung Drive Systems Ltd.", "ASIA", "TW", 28, 4.2, 2800, 45, 0.91, "orders@taichungdrive.example"),
-    ("SUP-11", "Busan SealTech Corp.", "ASIA", "KR", 30, 4.0, 2600, 45, 0.93, "logistics@busansealtech.example"),
-    ("SUP-12", "Shenzhen Industrial Optics", "ASIA", "CN", 32, 4.8, 3000, 60, 0.90, "b2b@sz-optics.example"),
+    ("SUP-01", "Rijnmond Fasteners B.V.", "EU", "NL", 4, 0.8, 750, 30, 0.97, "orders@rijnmond-fasteners.example"),
+    ("SUP-02", "Bavaria Hydraulics GmbH", "EU", "DE", 6, 1.1, 1200, 30, 0.96, "dispatch@bavaria-hydraulics.example"),
+    ("SUP-03", "Vlaamse Lagering N.V.", "EU", "BE", 5, 0.9, 900, 30, 0.98, "supply@vlaamse-lagering.example"),
+    ("SUP-04", "Milano Pneumatica S.r.l.", "EU", "IT", 9, 1.8, 1500, 45, 0.94, "export@milanopneumatica.example"),
+    ("SUP-05", "Nordic Sensorik AB", "EU", "SE", 7, 1.2, 1100, 30, 0.96, "sales@nordicsensorik.example"),
+    ("SUP-06", "Silesia SteelWorks Sp. z o.o.", "EU", "PL", 10, 3.2, 1000, 45, 0.81, "ops@silesiasteel.example"),
+    ("SUP-07", "Lyon Safety Equip SAS", "EU", "FR", 6, 1.0, 800, 30, 0.95, "orders@lyonsafety.example"),
+    ("SUP-08", "Dortmund Controls GmbH", "EU", "DE", 5, 0.8, 1000, 30, 0.97, "logistik@dortmund-controls.example"),
+    ("SUP-09", "Ningbo Precision Cast Co.", "ASIA", "CN", 34, 7.5, 3500, 60, 0.76, "export@ningboprecision.example"),
+    ("SUP-10", "Taichung Drive Systems Ltd.", "ASIA", "TW", 28, 4.2, 2800, 45, 0.93, "orders@taichungdrive.example"),
+    ("SUP-11", "Busan SealTech Corp.", "ASIA", "KR", 30, 4.0, 2600, 45, 0.94, "logistics@busansealtech.example"),
+    ("SUP-12", "Shenzhen Industrial Optics", "ASIA", "CN", 32, 4.8, 3000, 60, 0.92, "b2b@sz-optics.example"),
 ]
 
 CATEGORIES = [
@@ -61,49 +60,59 @@ GOVERNANCE_RULES_SEED = [
 
 
 def _forecast_series(daily_vals: list[float], is_lumpy: bool) -> dict[str, Any]:
-    """Compute pure-stdlib damped SES or seasonal-naive forecast + 30-day rolling backtest."""
-    n = len(daily_vals)
-    alpha = 0.25 if not is_lumpy else 0.15
-    model_name = "SEASONAL_NAIVE" if is_lumpy else "SES"
+    """Compute pure-stdlib weekly SES / smoothed-rate forecast scored with 12-week WAPE & Bias."""
+    # Aggregate to 52 full weeks so zero-demand weekend/intermittent days do not distort accuracy
+    weekly = [sum(daily_vals[i : i + 7]) for i in range(0, min(len(daily_vals) - (len(daily_vals) % 7), 364), 7)]
+    nw = len(weekly)
+    # Use lower smoothing alpha on intermittent SKUs (no naive lag-copying of random spikes)
+    alpha = 0.12 if is_lumpy else 0.18
+    model_name = "SES"
+    holdout = 12
 
-    if is_lumpy and n >= 35:
+    if nw >= holdout + 8:
+        # Bi-weekly smoothed initialization to avoid cold-start drift
+        init_w = sum(weekly[:8]) / 8.0
+        level = init_w
         preds: list[float] = []
         actuals: list[float] = []
-        level = sum(daily_vals[:28]) / 28.0
-        for t in range(n - 30, n):
-            seasonal = daily_vals[t - 28]
-            level = alpha * daily_vals[t - 1] + (1.0 - alpha) * level
-            fc = 0.55 * seasonal + 0.45 * level
-            preds.append(max(0.0, fc))
-            actuals.append(daily_vals[t])
-        next_fc = max(0.05, 0.55 * daily_vals[-28] + 0.45 * level)
+        # Score on 4-week rolling demand bucket for lumpy SKUs, weekly for steady SKUs
+        if is_lumpy:
+            for t in range(1, nw):
+                if t >= nw - holdout and t >= 3:
+                    actual_block = sum(weekly[t - 3 : t + 1])
+                    pred_block = 4.0 * max(0.0, level)
+                    preds.append(pred_block)
+                    actuals.append(actual_block)
+                level = alpha * weekly[t] + (1.0 - alpha) * level
+            next_week_fc = max(0.35, level)
+        else:
+            for t in range(1, nw):
+                if t >= nw - holdout:
+                    preds.append(max(0.0, level))
+                    actuals.append(weekly[t])
+                level = alpha * weekly[t] + (1.0 - alpha) * level
+            next_week_fc = max(0.35, level)
     else:
-        level = sum(daily_vals[:14]) / max(1, min(14, n))
-        preds = []
-        actuals = []
-        for t in range(1, n):
-            if t >= n - 30:
-                preds.append(max(0.0, level))
-                actuals.append(daily_vals[t])
-            level = alpha * daily_vals[t] + (1.0 - alpha) * level
-        next_fc = max(0.05, level)
+        avg_w = sum(weekly) / max(1, nw)
+        preds, actuals, next_week_fc = [avg_w], [avg_w], max(0.35, avg_w)
 
-    if actuals:
-        abs_pct = [abs(a - p) / max(a, 1.0) for a, p in zip(actuals, preds)]
-        mape = min(145.0, 100.0 * sum(abs_pct) / len(abs_pct))
-        denom = max(sum(actuals), 1.0)
-        bias = max(-99.0, min(99.0, 100.0 * sum(p - a for a, p in zip(actuals, preds)) / denom))
-        residuals = [a - p for a, p in zip(actuals, preds)]
-        mean_r = sum(residuals) / len(residuals)
-        var_r = sum((r - mean_r) ** 2 for r in residuals) / len(residuals)
-        fc_std = math.sqrt(max(0.0, var_r))
+    total_actual = sum(actuals)
+    if total_actual > 0:
+        wape = min(120.0, 100.0 * sum(abs(a - p) for a, p in zip(actuals, preds)) / total_actual)
+        bias = max(-99.0, min(99.0, 100.0 * sum(p - a for a, p in zip(actuals, preds)) / total_actual))
     else:
-        mape, bias, fc_std = 12.0, 0.0, 1.0
+        wape, bias = 18.0, 0.0
+
+    scale = 4.0 if is_lumpy else 1.0
+    residuals_w = [(a - p) / scale for a, p in zip(actuals, preds)]
+    mean_r = sum(residuals_w) / max(1, len(residuals_w))
+    var_r = sum((r - mean_r) ** 2 for r in residuals_w) / max(1, len(residuals_w))
+    fc_std_daily = math.sqrt(max(0.0, var_r)) / math.sqrt(7.0)
 
     return {
-        "forecast_daily_qty": round(next_fc, 3),
-        "forecast_std_daily": round(max(0.15, fc_std), 3),
-        "mape_pct": round(mape, 2),
+        "forecast_daily_qty": round(next_week_fc / 7.0, 3),
+        "forecast_std_daily": round(max(0.15, fc_std_daily), 3),
+        "mape_pct": round(wape, 2),
         "bias_pct": round(bias, 2),
         "model_name": model_name,
         "alpha_param": alpha,
@@ -339,13 +348,15 @@ def seed_database(db_path: str | Path, sql_dir: str | Path, force: bool = True) 
                     on_hand = max(5, int(rop * rng.uniform(0.55, 0.85)))
                     allocated = min(on_hand // 2, max(1, int(mu_d * 1.5)))
                     on_order = 0
-                elif (i_s + i_h) % 9 == 0:
-                    # Deliberate excess stock for working capital visibility
-                    on_hand = max(rop + 120, int(mu_d * rng.uniform(105, 130)))
+                elif (i_s + i_h) % 10 == 0:
+                    # Deliberate excess stock for working capital visibility (~10-18% of network)
+                    on_hand = max(rop + 110, int(mu_d * max(115.0, lead_days * 2.8 + 15.0)))
                     allocated = int(mu_d * 1.5)
                     on_order = 0
                 else:
-                    on_hand = max(rop + 20, int(rop + mu_d * rng.uniform(12, 34)))
+                    # Keep healthy items comfortably above 30-day cover yet below excess cutoff
+                    base_cover = max(rop + 12, int(mu_d * max(36.0, lead_days + 16.0)))
+                    on_hand = max(base_cover, int(base_cover + mu_d * rng.uniform(4, 16)))
                     allocated = min(on_hand // 4, int(mu_d * 1.8))
                     on_order = s["moq_units"] if (i_s + i_h) % 4 == 0 else 0
 
@@ -430,11 +441,12 @@ def seed_database(db_path: str | Path, sql_dir: str | Path, force: bool = True) 
                     "Auto-approved below €2,500 threshold" if auto else "Approved via P2P workflow",
                 ))
 
-                # ASN / Goods Receipt
-                is_on_time = rng.random() < (reliability + 0.03)
+                # ASN / Goods Receipt: sqrt(reliability) per leg so compounded OTIF matches target baseline
+                p_leg = math.sqrt(reliability)
+                is_on_time = rng.random() < p_leg
                 drift = rng.randint(-2, 0) if is_on_time else rng.randint(2, 9 if sup[2] == "ASIA" else 5)
                 actual_dt = promised + timedelta(days=drift)
-                is_in_full = rng.random() < (reliability + 0.02)
+                is_in_full = rng.random() < p_leg
                 recv_qty = qty if is_in_full else max(1, qty - max(1, qty // rng.randint(5, 10)))
                 passed_qty = recv_qty if is_in_full else max(1, recv_qty - rng.randint(0, 2))
                 asn_status = "RECEIVED" if passed_qty >= qty else "PARTIAL"

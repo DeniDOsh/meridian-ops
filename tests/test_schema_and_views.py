@@ -189,6 +189,55 @@ class SchemaAndViewsTest(unittest.TestCase):
         for sql in vmap.values():
             self.assertTrue(sql.upper().startswith("CREATE VIEW"))
 
+    def test_three_way_match_respects_dynamic_tolerance(self) -> None:
+        conn = get_connection(self.db_path)
+        try:
+            holds_3 = conn.execute(
+                "SELECT COUNT(*) FROM v_three_way_match WHERE match_status IN ('PRICE_HOLD','QTY_HOLD','NO_GR_HOLD')"
+            ).fetchone()[0]
+            self.assertEqual(holds_3, 6)
+
+            # Widening price tolerance from 3% -> 10% must dynamically clear the 2 PRICE_HOLD invoices
+            conn.execute(
+                "UPDATE governance_rules SET rule_value = 10.0 WHERE rule_key = 'invoice_price_tolerance_pct'"
+            )
+            holds_10 = conn.execute(
+                "SELECT COUNT(*) FROM v_three_way_match WHERE match_status IN ('PRICE_HOLD','QTY_HOLD','NO_GR_HOLD')"
+            ).fetchone()[0]
+            self.assertEqual(holds_10, 4)
+        finally:
+            conn.close()
+
+    def test_abc_xyz_populates_all_three_variability_classes(self) -> None:
+        conn = get_connection(self.db_path)
+        try:
+            counts = dict(
+                conn.execute(
+                    "SELECT xyz_class, COUNT(*) FROM v_abc_xyz_matrix GROUP BY xyz_class"
+                ).fetchall()
+            )
+            for cls in ("X", "Y", "Z"):
+                self.assertGreater(counts.get(cls, 0), 0, f"XYZ class {cls} is empty: {counts}")
+        finally:
+            conn.close()
+
+    def test_realistic_forecast_wape_otif_and_excess(self) -> None:
+        conn = get_connection(self.db_path)
+        try:
+            kpis = dict(conn.execute("SELECT * FROM v_executive_kpis").fetchone())
+            self.assertGreaterEqual(kpis["avg_forecast_mape_pct"], 5.0)
+            self.assertLessEqual(kpis["avg_forecast_mape_pct"], 35.0)
+            self.assertGreaterEqual(kpis["suppliers_below_alert"], 2)
+            self.assertLessEqual(kpis["suppliers_below_alert"], 4)
+            self.assertLessEqual(kpis["excess_skus"], 45)
+            self.assertGreater(kpis["excess_inventory_eur"], 0.0)
+            self.assertGreater(kpis["three_way_exposure_eur"], 0.0)
+
+            min_otif = conn.execute("SELECT MIN(otif_pct) FROM v_supplier_otif_scorecard").fetchone()[0]
+            self.assertGreaterEqual(min_otif, 65.0)
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

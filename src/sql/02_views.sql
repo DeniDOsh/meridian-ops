@@ -182,7 +182,7 @@ SELECT
             THEN 'STOCKOUT_RISK'
         WHEN nip <= (CAST(CEIL(mu_d * lead_days) AS INTEGER) + safety_stock)
             THEN 'REORDER_DUE'
-        WHEN mu_d > 0.01 AND (wms_physical_qty - allocated_qty) / mu_d > 90
+        WHEN mu_d > 0.01 AND (wms_physical_qty - allocated_qty) / mu_d > MAX(90.0, lead_days * 2.5)
             THEN 'EXCESS'
         ELSE 'HEALTHY'
     END AS health_status
@@ -206,8 +206,8 @@ sku_agg AS (
         s.category,
         COALESCE(SUM(d.qty_day), 0) AS total_units,
         ROUND(COALESCE(SUM(d.rev_day), 0), 2) AS annual_revenue_eur,
-        COALESCE(AVG(d.qty_day), 0.0) AS avg_day_qty,
-        SQRT(MAX(0.0, COALESCE(AVG(d.qty_day * d.qty_day), 0.0) - COALESCE(AVG(d.qty_day), 0.0) * COALESCE(AVG(d.qty_day), 0.0))) AS std_day_qty
+        COALESCE(SUM(d.qty_day), 0) / 365.0 AS avg_day_qty,
+        SQRT(MAX(0.0, (COALESCE(SUM(d.qty_day * d.qty_day), 0) / 365.0) - ((COALESCE(SUM(d.qty_day), 0) / 365.0) * (COALESCE(SUM(d.qty_day), 0) / 365.0)))) AS std_day_qty
     FROM skus s
     LEFT JOIN daily_sku d ON d.sku_id = s.sku_id
     GROUP BY s.sku_id, s.sku_name, s.category
@@ -220,7 +220,7 @@ ranked AS (
             / NULLIF(SUM(annual_revenue_eur) OVER (), 0),
             2
         ) AS cum_revenue_pct,
-        ROUND(CASE WHEN avg_day_qty > 0 THEN std_day_qty / avg_day_qty ELSE 1.5 END, 2) AS cv
+        ROUND(CASE WHEN avg_day_qty > 0 THEN std_day_qty / avg_day_qty ELSE 2.0 END, 2) AS cv
     FROM sku_agg
 )
 SELECT
@@ -237,12 +237,12 @@ SELECT
         ELSE 'C'
     END AS abc_class,
     CASE
-        WHEN cv <= 0.45 THEN 'X'
-        WHEN cv <= 0.85 THEN 'Y'
+        WHEN cv <= 0.65 THEN 'X'
+        WHEN cv <= 1.20 THEN 'Y'
         ELSE 'Z'
     END AS xyz_class,
     (CASE WHEN cum_revenue_pct <= 80.0 THEN 'A' WHEN cum_revenue_pct <= 95.0 THEN 'B' ELSE 'C' END) ||
-    (CASE WHEN cv <= 0.45 THEN 'X' WHEN cv <= 0.85 THEN 'Y' ELSE 'Z' END) AS abc_xyz_class
+    (CASE WHEN cv <= 0.65 THEN 'X' WHEN cv <= 1.20 THEN 'Y' ELSE 'Z' END) AS abc_xyz_class
 FROM ranked;
 
 -- 3. Supplier OTIF Scorecard & Lead-Time Drift
@@ -305,6 +305,7 @@ inv_hub AS (
         COUNT(*) AS sku_count,
         SUM(wms_physical_qty) AS total_units,
         SUM(inventory_value_eur) AS working_capital_eur,
+        ROUND(SUM(CASE WHEN health_status = 'EXCESS' THEN inventory_value_eur ELSE 0.0 END), 2) AS excess_inventory_eur,
         SUM(stockout_risk_30d_eur) AS stockout_risk_30d_eur,
         SUM(CASE WHEN health_status = 'STOCKOUT_RISK' THEN 1 ELSE 0 END) AS stockout_risk_skus,
         SUM(CASE WHEN health_status = 'REORDER_DUE' THEN 1 ELSE 0 END) AS reorder_due_skus
@@ -329,10 +330,12 @@ SELECT
     ROUND(100.0 * COALESCE(sh.total_shipped, 0) / NULLIF(sh.total_ordered, 0), 2) AS fill_rate_pct,
     ROUND(COALESCE(sh.total_revenue_eur, 0.0), 2) AS annual_revenue_eur,
     ROUND(COALESCE(ih.working_capital_eur, 0.0), 2) AS working_capital_eur,
+    COALESCE(ih.excess_inventory_eur, 0.0) AS excess_inventory_eur,
     ROUND(COALESCE(ih.stockout_risk_30d_eur, 0.0), 2) AS stockout_risk_30d_eur,
     COALESCE(ih.stockout_risk_skus, 0) AS stockout_risk_skus,
     COALESCE(ih.reorder_due_skus, 0) AS reorder_due_skus,
     COALESCE(eh.open_exceptions, 0) AS open_exceptions,
+    -- Assumes average 18 industrial SKU units per standard Euro-pallet
     ROUND(MIN(100.0, 100.0 * (COALESCE(ih.total_units, 0) / 18.0) / NULLIF(w.pallet_capacity, 0)), 1) AS pallet_utilization_pct
 FROM warehouses w
 LEFT JOIN sales_hub sh ON sh.hub_code = w.hub_code
@@ -476,37 +479,76 @@ WITH tol AS (
     SELECT COALESCE(rule_value, 3.0) AS price_tol_pct
     FROM governance_rules
     WHERE rule_key = 'invoice_price_tolerance_pct'
+),
+calc AS (
+    SELECT
+        i.invoice_id,
+        i.invoice_date,
+        i.po_id,
+        i.asn_id,
+        po.hub_code,
+        po.sku_id,
+        s.sku_name,
+        i.supplier_id,
+        sup.supplier_name,
+        po.ordered_qty AS po_qty,
+        COALESCE(a.quality_passed_qty, 0) AS gr_passed_qty,
+        i.billed_qty,
+        po.unit_cost_eur AS po_unit_cost_eur,
+        i.billed_unit_cost_eur,
+        ROUND(100.0 * (i.billed_unit_cost_eur - po.unit_cost_eur) / NULLIF(po.unit_cost_eur, 0), 2) AS price_var_pct,
+        (i.billed_qty - COALESCE(a.quality_passed_qty, 0)) AS qty_var,
+        ROUND(ABS(i.total_excl_vat_eur - (COALESCE(a.quality_passed_qty, 0) * po.unit_cost_eur)), 2) AS exposure_eur,
+        i.total_excl_vat_eur,
+        i.vat_amount_eur,
+        i.total_incl_vat_eur,
+        t.price_tol_pct,
+        i.match_status AS raw_status,
+        i.hold_reason AS stored_reason
+    FROM supplier_invoices i
+    INNER JOIN purchase_orders po ON po.po_id = i.po_id
+    INNER JOIN skus s ON s.sku_id = po.sku_id
+    INNER JOIN suppliers sup ON sup.supplier_id = i.supplier_id
+    LEFT JOIN asn_receipts a ON a.asn_id = i.asn_id
+    CROSS JOIN tol t
 )
 SELECT
-    i.invoice_id,
-    i.invoice_date,
-    i.po_id,
-    i.asn_id,
-    po.hub_code,
-    po.sku_id,
-    s.sku_name,
-    i.supplier_id,
-    sup.supplier_name,
-    po.ordered_qty AS po_qty,
-    COALESCE(a.quality_passed_qty, 0) AS gr_passed_qty,
-    i.billed_qty,
-    po.unit_cost_eur AS po_unit_cost_eur,
-    i.billed_unit_cost_eur,
-    ROUND(100.0 * (i.billed_unit_cost_eur - po.unit_cost_eur) / NULLIF(po.unit_cost_eur, 0), 2) AS price_var_pct,
-    (i.billed_qty - COALESCE(a.quality_passed_qty, 0)) AS qty_var,
-    ROUND(ABS(i.total_excl_vat_eur - (COALESCE(a.quality_passed_qty, 0) * po.unit_cost_eur)), 2) AS exposure_eur,
-    i.total_excl_vat_eur,
-    i.vat_amount_eur,
-    i.total_incl_vat_eur,
-    t.price_tol_pct,
-    i.match_status,
-    i.hold_reason
-FROM supplier_invoices i
-INNER JOIN purchase_orders po ON po.po_id = i.po_id
-INNER JOIN skus s ON s.sku_id = po.sku_id
-INNER JOIN suppliers sup ON sup.supplier_id = i.supplier_id
-LEFT JOIN asn_receipts a ON a.asn_id = i.asn_id
-CROSS JOIN tol t;
+    invoice_id,
+    invoice_date,
+    po_id,
+    asn_id,
+    hub_code,
+    sku_id,
+    sku_name,
+    supplier_id,
+    supplier_name,
+    po_qty,
+    gr_passed_qty,
+    billed_qty,
+    po_unit_cost_eur,
+    billed_unit_cost_eur,
+    price_var_pct,
+    qty_var,
+    exposure_eur,
+    total_excl_vat_eur,
+    vat_amount_eur,
+    total_incl_vat_eur,
+    price_tol_pct,
+    CASE
+        WHEN raw_status = 'APPROVED_PAY' THEN 'APPROVED_PAY'
+        WHEN asn_id IS NULL THEN 'NO_GR_HOLD'
+        WHEN ABS(price_var_pct) > price_tol_pct THEN 'PRICE_HOLD'
+        WHEN qty_var > 0 THEN 'QTY_HOLD'
+        ELSE 'MATCHED'
+    END AS match_status,
+    CASE
+        WHEN raw_status = 'APPROVED_PAY' THEN stored_reason
+        WHEN asn_id IS NULL THEN 'Supplier invoice received before matching Goods Receipt (GR/ASN)'
+        WHEN ABS(price_var_pct) > price_tol_pct THEN printf('Unit price variance %+.1f%% exceeds %.1f%% tolerance', price_var_pct, price_tol_pct)
+        WHEN qty_var > 0 THEN printf('Billed %d units vs %d quality-passed GR units', billed_qty, gr_passed_qty)
+        ELSE NULL
+    END AS hold_reason
+FROM calc;
 
 -- 9. Demand Forecast Accuracy (MAPE & Bias vs ABC/XYZ Class)
 CREATE VIEW v_forecast_accuracy AS
@@ -557,6 +599,7 @@ sales AS (
 inv AS (
     SELECT
         ROUND(SUM(inventory_value_eur), 2) AS working_capital_eur,
+        ROUND(SUM(CASE WHEN health_status = 'EXCESS' THEN inventory_value_eur ELSE 0.0 END), 2) AS excess_inventory_eur,
         ROUND(SUM(stockout_risk_30d_eur), 2) AS stockout_risk_30d_eur,
         SUM(CASE WHEN health_status = 'STOCKOUT_RISK' THEN 1 ELSE 0 END) AS stockout_risk_skus,
         SUM(CASE WHEN health_status = 'REORDER_DUE' THEN 1 ELSE 0 END) AS reorder_due_skus,
@@ -579,7 +622,7 @@ exc AS (
 po AS (
     SELECT
         SUM(CASE WHEN status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pending_po_approvals,
-        SUM(CASE WHEN status = 'AUTO_APPROVED' THEN 1 ELSE 0 END) AS auto_approved_pos,
+        SUM(CASE WHEN status = 'AUTO_APPROVED' OR approved_by_role = 'SYSTEM_RULE' THEN 1 ELSE 0 END) AS touchless_pos,
         COUNT(*) AS total_pos,
         ROUND(
             100.0 * SUM(CASE WHEN status = 'AUTO_APPROVED' OR approved_by_role = 'SYSTEM_RULE' THEN 1 ELSE 0 END)
@@ -607,6 +650,7 @@ SELECT
     COALESCE(o.suppliers_below_alert, 0) AS suppliers_below_alert,
     inv.stockout_risk_30d_eur,
     inv.working_capital_eur,
+    inv.excess_inventory_eur,
     inv.stockout_risk_skus,
     inv.reorder_due_skus,
     inv.excess_skus,
@@ -616,12 +660,11 @@ SELECT
     COALESCE(t.three_way_holds_count, 0) AS three_way_holds_count,
     COALESCE(t.three_way_exposure_eur, 0.0) AS three_way_exposure_eur,
     COALESCE(f.avg_forecast_mape_pct, 0.0) AS avg_forecast_mape_pct,
-    -- Automation Impact ROI Strip (modeled operational gains)
+    -- Auditable Automation Impact Metrics (no unexplained fudge constants)
     COALESCE(p.touchless_po_rate_pct, 0.0) AS touchless_po_rate_pct,
     COALESCE(e.exceptions_auto_caught, 0) AS exceptions_auto_caught,
-    ROUND(COALESCE(p.auto_approved_pos, 0) * 0.18 + COALESCE(e.exceptions_auto_caught, 0) * 0.35 + 6.5, 1) AS est_hours_saved_wk,
-    ROUND(inv.stockout_risk_30d_eur * 0.62 + COALESCE(t.three_way_exposure_eur, 0.0), 2) AS stockout_risk_avoided_eur,
-    ROUND(inv.working_capital_eur * 0.075, 2) AS working_capital_freed_eur
+    -- Assumes 10 min manual work avoided per touchless PO (weekly avg over 52 wks) + 15 min per auto-triaged open exception
+    ROUND(((COALESCE(p.touchless_pos, 0) * 10.0 / 60.0) / 52.0) + (COALESCE(e.open_exceptions_count, 0) * 15.0 / 60.0), 1) AS est_hours_saved_wk
 FROM anchor a
 CROSS JOIN sales s
 CROSS JOIN inv

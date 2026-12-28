@@ -52,6 +52,12 @@ class ApiV01Test(unittest.TestCase):
             rtm_resp["data"]["kpis"]["annual_revenue_eur"],
             all_resp["data"]["kpis"]["annual_revenue_eur"],
         )
+        # Honest auditable ROI fields replace legacy magic multipliers
+        roi = all_resp["data"]["impact_roi"]
+        self.assertIn("three_way_exposure_eur", roi)
+        self.assertIn("excess_inventory_eur", roi)
+        self.assertNotIn("stockout_risk_avoided_eur", roi)
+        self.assertNotIn("working_capital_freed_eur", roi)
 
     def test_run_sql_and_security_block(self) -> None:
         ok_resp = api.dispatch("run_sql", {"sql": "SELECT COUNT(*) AS n FROM supplier_invoices;"})

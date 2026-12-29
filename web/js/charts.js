@@ -1,9 +1,47 @@
-/* Meridian Ops — Apache ECharts Builders (Calm Notion Minimalist Palette) */
+/* Meridian Ops — Apache ECharts Builders (Theme-Reactive: Notion Minimalist & DDG Colorful) */
 (function () {
   "use strict";
 
-  const PALETTE = ["#4f6d7a", "#2e6f5e", "#9a6324", "#a63d2f", "#7c8594"];
+  const THEMES = {
+    notion: {
+      palette: ["#4f6d7a", "#2e6f5e", "#9a6324", "#a63d2f", "#7c8594"],
+      barLight: "#c9d6dc",
+      barMain: "#4f6d7a",
+      lineMa: "#2e6f5e",
+      ok: "#2e6f5e",
+      crit: "#a63d2f",
+      warn: "#9a6324",
+      heat: ["#f7f6f3", "#dbe7ec", "#8fa9b4", "#4f6d7a"],
+      ink: "#2f3437",
+      muted: "#5e6268",
+      grid: "#f0efeb",
+      axis: "#e9e9e7",
+    },
+    ddg: {
+      palette: ["#de5833", "#3969ef", "#1e9e89", "#f5a623", "#7b61ff"],
+      barLight: "#bfd1ff",
+      barMain: "#3969ef",
+      lineMa: "#de5833",
+      ok: "#1e9e89",
+      crit: "#d63b30",
+      warn: "#c97a00",
+      heat: ["#f4f5f7", "#ffe1d8", "#f59d84", "#de5833"],
+      ink: "#22252a",
+      muted: "#525864",
+      grid: "#edf0f5",
+      axis: "#e1e4ea",
+    },
+  };
+
+  let activeTheme = "notion";
+  let lastBi = null;
+  let lastWhatIf = null;
   const instances = {};
+  const FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+  function t() {
+    return THEMES[activeTheme] || THEMES.notion;
+  }
 
   function getChart(id) {
     const el = document.getElementById(id);
@@ -32,42 +70,36 @@
   function renderMonthly(rows) {
     const chart = getChart("chartMonthly");
     if (!chart || !rows) return;
-    const months = rows.map((r) => r.month);
-    const ordered = rows.map((r) => Number(r.ordered_revenue_eur || 0));
-    const shipped = rows.map((r) => Number(r.shipped_revenue_eur || 0));
-    const ma3 = rows.map((r) => Number(r.ma3_revenue_eur || 0));
-
+    const c = t();
     chart.setOption({
-      animationDuration: 300,
-      color: PALETTE,
-      tooltip: {
-        trigger: "axis",
-        valueFormatter: (v) => eurShort(v),
-      },
-      legend: { bottom: 0, textStyle: { color: "#5e6268", fontSize: 11 } },
+      animationDuration: 280,
+      color: c.palette,
+      tooltip: { trigger: "axis", valueFormatter: (v) => eurShort(v) },
+      legend: { bottom: 0, textStyle: { color: c.muted, fontSize: 11, fontFamily: FONT_STACK } },
       grid: { top: 20, right: 16, bottom: 48, left: 56 },
       xAxis: {
         type: "category",
-        data: months,
-        axisLabel: { color: "#5e6268", fontSize: 10.5 },
-        axisLine: { lineStyle: { color: "#e9e9e7" } },
+        data: rows.map((r) => r.month),
+        axisLabel: { color: c.muted, fontSize: 10.5 },
+        axisLine: { lineStyle: { color: c.axis } },
       },
       yAxis: {
         type: "value",
-        axisLabel: { color: "#5e6268", fontSize: 10.5, formatter: (v) => eurShort(v) },
-        splitLine: { lineStyle: { color: "#f0efeb" } },
+        axisLabel: { color: c.muted, fontSize: 10.5, formatter: (v) => eurShort(v) },
+        splitLine: { lineStyle: { color: c.grid } },
       },
       series: [
-        { name: "Ordered", type: "bar", data: ordered, barMaxWidth: 16, itemStyle: { color: "#c9d6dc", borderRadius: [3, 3, 0, 0] } },
-        { name: "Shipped", type: "bar", data: shipped, barMaxWidth: 16, itemStyle: { color: "#4f6d7a", borderRadius: [3, 3, 0, 0] } },
-        { name: "3-Mo MA", type: "line", data: ma3, smooth: true, symbolSize: 5, lineStyle: { width: 2, color: "#2e6f5e" }, itemStyle: { color: "#2e6f5e" } },
+        { name: "Ordered", type: "bar", data: rows.map((r) => Number(r.ordered_revenue_eur || 0)), barMaxWidth: 16, itemStyle: { color: c.barLight, borderRadius: [3, 3, 0, 0] } },
+        { name: "Shipped", type: "bar", data: rows.map((r) => Number(r.shipped_revenue_eur || 0)), barMaxWidth: 16, itemStyle: { color: c.barMain, borderRadius: [3, 3, 0, 0] } },
+        { name: "3-Mo MA", type: "line", data: rows.map((r) => Number(r.ma3_revenue_eur || 0)), smooth: true, symbolSize: 5, lineStyle: { width: 2.2, color: c.lineMa }, itemStyle: { color: c.lineMa } },
       ],
-    });
+    }, true);
   }
 
   function renderAbcXyz(rows) {
     const chart = getChart("chartAbcXyz");
     if (!chart || !rows) return;
+    const c = t();
     const xCats = ["X", "Y", "Z"];
     const yCats = ["C", "B", "A"];
     const lookup = {};
@@ -85,31 +117,31 @@
       }
     }
     chart.setOption({
-      animationDuration: 300,
+      animationDuration: 280,
       tooltip: {
         formatter: (p) => {
           const cls = yCats[p.data[1]] + xCats[p.data[0]];
-          return `<strong>Class ${cls}</strong><br/>SKUs: ${p.data[2]}<br/>Revenue: ${eurShort(p.data[3])}`;
+          return `<strong>Class ${cls}</strong><br/>SKUs: ${p.data[2]}<br/>Revenue: ${eurShort(lookup[cls] ? lookup[cls].revenue_eur : 0)}`;
         },
       },
-      grid: { top: 18, right: 20, bottom: 42, left: 48 },
+      grid: { top: 18, right: 20, bottom: 42, left: 56 },
       xAxis: {
         type: "category",
         data: ["X (Steady)", "Y (Moderate)", "Z (Lumpy)"],
-        axisLabel: { color: "#5e6268", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#e9e9e7" } },
+        axisLabel: { color: c.muted, fontSize: 11 },
+        axisLine: { lineStyle: { color: c.axis } },
       },
       yAxis: {
         type: "category",
         data: ["C (Tail)", "B (Mid)", "A (Core)"],
-        axisLabel: { color: "#5e6268", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#e9e9e7" } },
+        axisLabel: { color: c.muted, fontSize: 11 },
+        axisLine: { lineStyle: { color: c.axis } },
       },
       visualMap: {
         min: 0,
         max: maxCount,
         show: false,
-        inRange: { color: ["#f7f6f3", "#dbe7ec", "#8fa9b4", "#4f6d7a"] },
+        inRange: { color: c.heat },
       },
       series: [
         {
@@ -122,46 +154,46 @@
               const row = lookup[cls];
               return row ? `${cls}\n${row.sku_count} SKUs` : `${cls}\n0`;
             },
-            color: "#2f3437",
+            color: c.ink,
             fontSize: 11,
-            fontFamily: "Inter, sans-serif",
+            fontFamily: FONT_STACK,
             lineHeight: 15,
           },
           itemStyle: { borderColor: "#ffffff", borderWidth: 3, borderRadius: 4 },
         },
       ],
-    });
+    }, true);
   }
 
   function renderOtif(rows) {
     const chart = getChart("chartOtif");
     if (!chart || !rows) return;
+    const c = t();
     const sorted = [...rows].sort((a, b) => Number(a.otif_pct) - Number(b.otif_pct));
     const alertPct = sorted.length ? Number(sorted[0].otif_alert_pct || 88) : 88;
     chart.setOption({
-      animationDuration: 300,
+      animationDuration: 280,
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "shadow" },
         formatter: (items) => {
-          const idx = items[0].dataIndex;
-          const r = sorted[idx];
+          const r = sorted[items[0].dataIndex];
           return `<strong>${r.supplier_id}</strong><br/>OTIF: ${r.otif_pct}%<br/>Threshold: ${alertPct}%`;
         },
       },
-      grid: { top: 18, right: 26, bottom: 28, left: 130 },
+      grid: { top: 18, right: 28, bottom: 28, left: 132 },
       xAxis: {
         type: "value",
         min: 0,
         max: 100,
-        axisLabel: { color: "#5e6268", fontSize: 10.5, formatter: "{value}%" },
-        splitLine: { lineStyle: { color: "#f0efeb" } },
+        axisLabel: { color: c.muted, fontSize: 10.5, formatter: "{value}%" },
+        splitLine: { lineStyle: { color: c.grid } },
       },
       yAxis: {
         type: "category",
         data: sorted.map((r) => r.supplier_name.split(" ").slice(0, 2).join(" ")),
-        axisLabel: { color: "#494e54", fontSize: 10.5 },
-        axisLine: { lineStyle: { color: "#e9e9e7" } },
+        axisLabel: { color: c.ink, fontSize: 10.5 },
+        axisLine: { lineStyle: { color: c.axis } },
       },
       series: [
         {
@@ -170,36 +202,36 @@
           data: sorted.map((r) => ({
             value: Number(r.otif_pct || 0),
             itemStyle: {
-              color: Number(r.is_below_otif_alert) ? "#a63d2f" : "#2e6f5e",
+              color: Number(r.is_below_otif_alert) ? c.crit : c.ok,
               borderRadius: [0, 3, 3, 0],
             },
           })),
           markLine: {
             symbol: "none",
             silent: true,
-            lineStyle: { color: "#9a6324", type: "dashed", width: 1.5 },
-            label: { formatter: `${alertPct}%`, color: "#835018", fontSize: 10, position: "end" },
+            lineStyle: { color: c.warn, type: "dashed", width: 1.5 },
+            label: { formatter: `${alertPct}%`, color: c.warn, fontSize: 10, position: "end" },
             data: [{ xAxis: alertPct }],
           },
         },
       ],
-    });
+    }, true);
   }
 
   function renderHubs(rows) {
     const chart = getChart("chartHubs");
     if (!chart || !rows) return;
-    const hubs = rows.map((r) => r.hub_code);
+    const c = t();
     chart.setOption({
-      animationDuration: 300,
+      animationDuration: 280,
       tooltip: { trigger: "axis" },
-      legend: { bottom: 0, textStyle: { color: "#5e6268", fontSize: 11 } },
+      legend: { bottom: 0, textStyle: { color: c.muted, fontSize: 11, fontFamily: FONT_STACK } },
       grid: { top: 36, right: 62, bottom: 48, left: 54 },
       xAxis: {
         type: "category",
-        data: hubs,
-        axisLabel: { color: "#2f3437", fontSize: 11.5, fontWeight: 600 },
-        axisLine: { lineStyle: { color: "#e9e9e7" } },
+        data: rows.map((r) => r.hub_code),
+        axisLabel: { color: c.ink, fontSize: 11.5, fontWeight: 600 },
+        axisLine: { lineStyle: { color: c.axis } },
       },
       yAxis: [
         {
@@ -207,13 +239,13 @@
           name: "Fill %",
           min: 80,
           max: 100,
-          axisLabel: { color: "#5e6268", fontSize: 10.5, formatter: "{value}%" },
-          splitLine: { lineStyle: { color: "#f0efeb" } },
+          axisLabel: { color: c.muted, fontSize: 10.5, formatter: "{value}%" },
+          splitLine: { lineStyle: { color: c.grid } },
         },
         {
           type: "value",
           name: "WC (€)",
-          axisLabel: { color: "#5e6268", fontSize: 10.5, formatter: (v) => eurShort(v) },
+          axisLabel: { color: c.muted, fontSize: 10.5, formatter: (v) => eurShort(v) },
           splitLine: { show: false },
         },
       ],
@@ -224,7 +256,7 @@
           yAxisIndex: 1,
           barMaxWidth: 34,
           data: rows.map((r) => Number(r.working_capital_eur || 0)),
-          itemStyle: { color: "#c9d6dc", borderRadius: [4, 4, 0, 0] },
+          itemStyle: { color: c.barLight, borderRadius: [4, 4, 0, 0] },
         },
         {
           name: "Fill Rate %",
@@ -232,15 +264,44 @@
           yAxisIndex: 0,
           barMaxWidth: 34,
           data: rows.map((r) => Number(r.fill_rate_pct || 0)),
-          itemStyle: { color: "#4f6d7a", borderRadius: [4, 4, 0, 0] },
+          itemStyle: { color: c.barMain, borderRadius: [4, 4, 0, 0] },
         },
       ],
-    });
+    }, true);
+  }
+
+  function renderWhatIfChart(rows) {
+    lastWhatIf = rows;
+    const chart = getChart("chartWhatIf");
+    if (!chart || !rows) return;
+    const c = t();
+    const top = rows.slice(0, 8);
+    chart.setOption({
+      animationDuration: 260,
+      tooltip: { trigger: "axis", valueFormatter: (v) => eurShort(v) },
+      legend: { bottom: 0, textStyle: { color: c.muted, fontSize: 11 } },
+      grid: { top: 20, right: 20, bottom: 48, left: 60 },
+      xAxis: {
+        type: "category",
+        data: top.map((r) => `${r.sku_id} (${r.hub_code})`),
+        axisLabel: { color: c.muted, fontSize: 10, rotate: 18 },
+        axisLine: { lineStyle: { color: c.axis } },
+      },
+      yAxis: {
+        type: "value",
+        axisLabel: { color: c.muted, fontSize: 10.5, formatter: (v) => eurShort(v) },
+        splitLine: { lineStyle: { color: c.grid } },
+      },
+      series: [
+        { name: "Baseline Risk (€)", type: "bar", barMaxWidth: 20, data: top.map((r) => Number(r.baseline_risk_eur || 0)), itemStyle: { color: c.barLight, borderRadius: [3, 3, 0, 0] } },
+        { name: "Scenario Risk (€)", type: "bar", barMaxWidth: 20, data: top.map((r) => Number(r.stressed_risk_eur || 0)), itemStyle: { color: c.crit, borderRadius: [3, 3, 0, 0] } },
+      ],
+    }, true);
   }
 
   function resizeAll() {
-    Object.values(instances).forEach((c) => {
-      if (c && typeof c.resize === "function") c.resize();
+    Object.values(instances).forEach((ch) => {
+      if (ch && typeof ch.resize === "function") ch.resize();
     });
   }
 
@@ -250,13 +311,27 @@
   });
 
   window.MeridianCharts = {
+    setTheme(themeName) {
+      activeTheme = themeName === "ddg" ? "ddg" : "notion";
+      if (lastBi) {
+        renderMonthly(lastBi.monthly_trend);
+        renderAbcXyz(lastBi.abc_xyz);
+        renderOtif(lastBi.supplier_otif);
+        renderHubs(lastBi.hub_performance);
+      }
+      if (lastWhatIf) {
+        renderWhatIfChart(lastWhatIf);
+      }
+    },
     renderAll(bi) {
       if (!bi) return;
+      lastBi = bi;
       renderMonthly(bi.monthly_trend);
       renderAbcXyz(bi.abc_xyz);
       renderOtif(bi.supplier_otif);
       renderHubs(bi.hub_performance);
     },
+    renderWhatIfChart,
     resizeAll,
   };
 })();

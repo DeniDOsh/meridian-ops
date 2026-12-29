@@ -1,6 +1,6 @@
 [project]
 name = "meridian-ops"
-version = "0.1.0"
+version = "1.0.0"
 description = "In-browser Python + SQL Supply Chain, Inventory & Procurement Control Tower for Benelux B2B Wholesale (Pyodide + SQLite WASM)"
 requires-python = ">=3.12"
 dependencies = []

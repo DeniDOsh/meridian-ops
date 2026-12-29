@@ -1,6 +1,6 @@
-# Meridian Ops — Frozen RPC & API Contract (v0.1 → v1.0)
+# Meridian Ops — RPC & API Contract (`v1.0.0`)
 
-All browser-to-Python communication goes through a single pure-JSON facade:
+All browser-to-Python communication routes through one pure-JSON facade:
 
 ```python
 meridian.api.dispatch(action: str, payload: dict | None = None) -> dict
@@ -17,66 +17,52 @@ meridian.api.dispatch(action: str, payload: dict | None = None) -> dict
     "as_of_date": "2026-12-28",
     "elapsed_ms": 4.2,
     "action": "bootstrap",
-    "version": "0.1.0"
+    "version": "1.0.0",
+    "mutated": false
   }
 }
 ```
 
-On failure:
+When `meta.mutated` is `true`, the Web Worker reads `/tmp/meridian_ops.sqlite` and persists the updated snapshot to browser IndexedDB.
 
-```json
-{
-  "ok": false,
-  "data": null,
-  "error": {
-    "code": "SQL_FORBIDDEN",
-    "message": "Read-only SQL Workbench blocked statement action: DELETE."
-  },
-  "meta": { "as_of_date": "2026-12-28", "elapsed_ms": 0.6, "action": "run_sql", "version": "0.1.0" }
-}
-```
-
-## Frozen Error Codes
+## Error Codes
 
 | Code | Meaning |
 | --- | --- |
 | `VALIDATION_ERROR` | Missing or invalid payload parameter |
-| `NOT_FOUND` | Requested entity/view/query does not exist |
-| `SQL_FORBIDDEN` | Read-only authorizer blocked DDL/DML/`ATTACH`/`PRAGMA` mutation |
-| `SQL_TIMEOUT` | Query exceeded SQLite progress-handler wall-clock cap (2000 ms) |
-| `SQL_ERROR` | Syntax or runtime SQL error from SQLite |
-| `SOD_PO_01` | Role cannot approve POs `>= po_auto_approve_eur` (requires `Procurement Approver`) |
-| `SOD_MC_01` | Maker-Checker violation (`created_by_role == approved_by_role`) |
-| `SOD_GOV_01` | Only `Systems Admin` can edit `governance_rules` thresholds |
-| `IDEMPOTENT_SKIP` | Duplicate `idempotency_key` detected (returned as `ok: true` with `status: SKIPPED_IDEMPOTENT`) |
+| `NOT_FOUND` | Requested entity, view, or rule does not exist |
+| `SQL_FORBIDDEN` | Read-only authorizer blocked DDL/DML/`ATTACH`/`PRAGMA` or stacked statements |
+| `SQL_TIMEOUT` | Query exceeded SQLite progress-handler limit (2000 ms) |
+| `SQL_ERROR` | SQLite syntax or runtime error |
+| `SOD_PO_01` | Approval authority check failed (`>= po_auto_approve_eur` requires `Procurement Approver`, or `Systems Admin` countersigning a Procurement draft) |
+| `SOD_MC_01` | Maker-Checker violation (`created_by_role == actor_role`) |
+| `SOD_GOV_01` | Governance/operational role guard (e.g., rule edits require `Systems Admin`) |
 | `UNKNOWN_ACTION` | Unrecognized RPC action name |
 
-## Implemented Actions (`v0.1` Live Foundation)
+## Implemented Actions (`v1.0.0`)
 
-| Action | Payload | Returns |
+| Action | Payload | Purpose |
 | --- | --- | --- |
-| `bootstrap` | `{shift_to_today?: bool, target_date?: "YYYY-MM-DD"}` | `as_of_date`, `shifted`, `hubs`, `roles`, `kpis`, `executive_bi`, `slice_counts`, `saved_queries`, `view_sql_map`, `db_stats` |
-| `get_executive_bi` | `{hub_code?: "ALL"|"RTM"|"EIN"|"ANR"}` | `kpis`, `impact_roi`, `hub_performance`, `monthly_trend`, `abc_xyz`, `supplier_otif`, `top_at_risk`, `forecast_summary`, `slice_counts` |
-| `get_view_sql` | `{view_name: str}` | `{view_name, sql_text, description}` |
-| `get_schema_catalog` | `{}` | `{tables: [{name, row_count, columns}], views: [{name, columns, sql_text}]}` |
-| `run_sql` | `{sql: str, max_rows?: int}` | `{columns, rows, row_count, truncated, elapsed_ms}` |
-| `get_saved_queries` | `{}` | `{queries: [{query_id, title, category, description, sql_text}]}` |
-| `export_query_csv` | `{columns: [str], rows: [[any]]}` | `{filename, content_type, csv_text}` (UTF-8 BOM) |
-| `get_slice_preview_counts` | `{}` | Live counts for upcoming `v0.2`–`v1.0` tabs (`pending_po_approvals`, `replenishment_candidates`, `open_exceptions`, `three_way_holds`, `table_count`, `view_count`) |
-| `reset_demo` | `{actor_role?: str, target_date?: "YYYY-MM-DD"}` | Universal reset (allowed for all roles) — restores pristine seeded DB shifted to today, returns fresh `bootstrap` payload |
-
-## Reserved Frozen Signatures (`v0.2` → `v0.4`)
-
-| Slice | Action | Payload Summary |
-| --- | --- | --- |
-| `v0.2` | `run_forecast` | `{actor_role, sku_id?}` |
-| `v0.2` | `run_mrp` | `{actor_role, hub_code?}` |
-| `v0.2` | `decide_po` | `{actor_role, po_id, decision: "APPROVE"|"REJECT", note?}` |
-| `v0.2` | `update_rule` | `{actor_role, rule_key, rule_value}` |
-| `v0.2` | `export_pack` | `{format: "xlsx"|"csv_po"|"json_dispatches"|"exec_brief"}` |
-| `v0.3` | `run_sync` | `{actor_role, batch_label, inject_messy?: bool}` |
-| `v0.3` | `upload_csv` | `{actor_role, feed_type: "wms"|"asn"|"invoice", filename, csv_text}` |
-| `v0.3` | `resolve_exception` | `{actor_role, exc_id, resolution_action, note?}` |
-| `v0.4` | `run_nightly_batch` | `{actor_role}` |
-| `v0.4` | `run_what_if` | `{demand_mult, eu_lead_delta_days, asia_lead_delta_days, preset?, commit_mitigation?: bool, actor_role?}` |
-| `v0.4` | `export_db_bytes` / `import_db_bytes` | Binary snapshot hooks via Worker FS (`/tmp/meridian_ops.sqlite`) |
+| `bootstrap` | `{shift_to_today?, target_date?}` | Loads initial BI, saved queries, view SQL map, DB stats, and hub list |
+| `get_executive_bi` | `{hub_code?: "ALL"|"RTM"|"EIN"|"ANR"}` | Hub-scoped KPIs, impact strip, charts, and Top At-Risk SKUs |
+| `get_view_sql` | `{view_name}` | Exact `CREATE VIEW` SQL from `src/sql/02_views.sql` |
+| `get_schema_catalog` | `{}` | Tables (w/ row counts), views, and columns via `PRAGMA table_info` |
+| `run_sql` | `{sql, max_rows?: 500}` | Read-only SQLite sandbox query |
+| `get_saved_queries` | `{}` | Returns curated saved SQL queries (`Q01`–`Q08`) |
+| `export_query_csv` | `{columns, rows}` | UTF-8 BOM CSV string of the last SQL Workbench result |
+| `get_slice_preview_counts` | `{}` | Live counts synced to dynamic `v_three_way_match` |
+| `get_replenishment` | `{hub_code?, sku_filter?}` | PO queue, MRP candidates, live rules, WAPE summary, dispatches, audit log |
+| `run_mrp` | `{actor_role, hub_code?}` | Drafts uncovered MRP POs with auto-approval routing |
+| `decide_po` | `{actor_role, po_id, decision, note?}` | Approves/rejects pending POs enforcing `SOD-MC-01` & `SOD-PO-01` |
+| `draft_manual_po` | `{actor_role, sku_id, hub_code, qty}` | Creates a manual PO draft for testing Maker-Checker workflows |
+| `update_rule` | `{actor_role, rule_key, rule_value}` | Edits `governance_rules` live (`Systems Admin` only, `SOD-GOV-01`) |
+| `get_sync` | `{hub_code?}` | Exception queue, dynamic 3-Way Match holds, and pipeline runs ledger |
+| `run_sync` | `{actor_role, batch_label, inject_messy?}` | Idempotent ERP↔WMS sync (`SHA-256` dedupe) with optional messy batch injection |
+| `get_sample_csv` | `{}` | Returns `meridian_messy_wms_sample.csv` (valid rows, bad rows, XSS test payload) |
+| `upload_csv` | `{actor_role, filename, csv_text}` | Atomic WMS CSV validator with quarantine report & SHA-256 dedupe |
+| `resolve_exception` | `{actor_role, exc_id, resolution_action, note?}` | Syncs ERP to WMS, releases held invoices, or resolves exceptions |
+| `run_nightly_batch` | `{actor_role}` | Advances business clock `+1 day` across 6 orchestrated pipeline steps |
+| `run_what_if` | `{demand_mult, eu_lead_delta, asia_lead_delta, hub_code?, commit_mitigation?, actor_role?}` | Shadow disruption simulation with optional mitigation PO drafting |
+| `get_ops_docs` | `{}` | Live auto-generated Data Dictionary, RACI matrix, and SOP playbooks |
+| `export_pack` | `{format: "xlsx"|"csv_po"|"json_dispatches"}` | Multi-sheet OpenXML `.xlsx`, UTF-8 BOM PO CSV, or outbound JSON bundle |
+| `reset_demo` | `{actor_role?, target_date?}` | Universal reset available to all roles |

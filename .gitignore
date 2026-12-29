@@ -9,3 +9,4 @@ __pycache__/
 *.sqlite-shm
 .coverage
 htmlcov/
+_private/

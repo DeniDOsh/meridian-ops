@@ -147,20 +147,25 @@ def _build_skus(rng: random.Random) -> list[dict[str, Any]]:
                 mult = 5
             elif tier_roll in (3, 4, 5, 6):  # Mid-value B SKUs
                 unit_cost = round(rng.uniform(14.0, 52.0), 2)
-                base_daily = rng.uniform(2.5, 6.5)
+                base_daily = rng.uniform(5.2, 7.2) if tier_roll == 3 else rng.uniform(2.5, 6.5)
                 is_critical = 1 if tier_roll in (3, 4) else 0
                 moq = rng.choice([25, 50, 100])
                 mult = rng.choice([5, 10])
-            else:  # Low-value / intermittent C SKUs
-                unit_cost = round(rng.uniform(3.2, 18.0), 2)
-                base_daily = rng.uniform(0.45, 2.2)
+            else:  # Low-value / intermittent C SKUs (tier_roll == 7 steady low-cost consumable)
+                if tier_roll == 7:
+                    unit_cost = round(rng.uniform(2.6, 4.4), 2)
+                    base_daily = rng.uniform(7.0, 9.0)
+                else:
+                    unit_cost = round(rng.uniform(3.2, 18.0), 2)
+                    base_daily = rng.uniform(0.45, 2.2)
                 is_critical = 0
                 moq = rng.choice([50, 100, 200])
                 mult = rng.choice([10, 25])
 
             margin = rng.uniform(1.32, 1.62)
             unit_price = round(unit_cost * margin, 2)
-            is_lumpy = tier_roll in (0, 8, 11)
+            # Include project-driven intermittent demand in A, B, and C tiers so all 9 ABC/XYZ cells populate
+            is_lumpy = tier_roll in (0, 2, 6, 8, 11)
             spec = f"{(item_idx + 1) * 10}mm" if cat_idx in (0, 1, 2) else f"Series-{item_idx + 10}"
             skus.append({
                 "sku_id": sku_id,
@@ -176,6 +181,7 @@ def _build_skus(rng: random.Random) -> list[dict[str, Any]]:
                 "is_critical": is_critical,
                 "base_daily": base_daily,
                 "is_lumpy": is_lumpy,
+                "is_moderate": sku_idx in (13, 25, 37),
             })
             sku_idx += 1
     return skus
@@ -255,8 +261,11 @@ def seed_database(db_path: str | Path, sql_dir: str | Path, force: bool = True) 
                     else:
                         if dow >= 5 and rng.random() < 0.72:
                             qty = 0
+                        elif s.get("is_moderate") and rng.random() < 0.25:
+                            qty = 0
                         else:
-                            qty = max(0, int(round(rng.gauss(lam, max(0.7, lam * 0.28)))))
+                            noise = 0.65 if s.get("is_moderate") else 0.28
+                            qty = max(0, int(round(rng.gauss(lam, max(0.7, lam * noise)))))
 
                     daily_series.append(float(qty))
                     if qty > 0:

@@ -11,27 +11,40 @@ from pathlib import Path
 from typing import Any
 
 from meridian import __version__
+from meridian import operations as ops
 from meridian.db import (
     get_anchor_date,
     get_connection,
     get_view_sql_map,
     shift_dates_to_today,
 )
+from meridian.rules import update_rule
 from meridian.seed import seed_database
 from meridian.sql_sandbox import SandboxError, run_readonly_sql
 
 ROLES = ["Ops Coordinator", "Procurement Approver", "Systems Admin"]
 HUB_CODES = ["ALL", "RTM", "EIN", "ANR"]
 
-# Runtime context (configured by Worker or tests via configure())
 _STATE: dict[str, Path] = {
     "db_path": Path("/tmp/meridian_ops.sqlite"),
     "sql_dir": Path("/sql"),
 }
 
+MUTATING_ACTIONS = {
+    "reset_demo",
+    "run_mrp",
+    "decide_po",
+    "draft_manual_po",
+    "update_rule",
+    "run_sync",
+    "upload_csv",
+    "resolve_exception",
+    "run_nightly_batch",
+}
+
 
 def configure(db_path: str | Path, sql_dir: str | Path) -> None:
-    """Point the facade at active SQLite DB and SQL definitions directory."""
+    """Point the facade at the active SQLite database and SQL definitions directory."""
     _STATE["db_path"] = Path(db_path)
     _STATE["sql_dir"] = Path(sql_dir)
 
@@ -52,8 +65,9 @@ def _get_slice_counts(conn: sqlite3.Connection) -> dict[str, int]:
     open_exc = conn.execute(
         "SELECT COUNT(*) FROM reconciliation_exceptions WHERE status = 'OPEN'"
     ).fetchone()[0]
+    # Query dynamic v_three_way_match so live tolerance rule edits stay in sync everywhere.
     twm_holds = conn.execute(
-        "SELECT COUNT(*) FROM supplier_invoices WHERE match_status IN ('PRICE_HOLD', 'QTY_HOLD', 'NO_GR_HOLD')"
+        "SELECT COUNT(*) FROM v_three_way_match WHERE match_status IN ('PRICE_HOLD', 'QTY_HOLD', 'NO_GR_HOLD')"
     ).fetchone()[0]
     tables = conn.execute(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
@@ -69,6 +83,42 @@ def _get_slice_counts(conn: sqlite3.Connection) -> dict[str, int]:
         "table_count": int(tables),
         "view_count": int(views),
     }
+
+
+def _build_hub_supplier_otif(conn: sqlite3.Connection, hub: str) -> list[dict[str, Any]]:
+    alert_row = conn.execute(
+        "SELECT COALESCE(rule_value, 88.0) FROM governance_rules WHERE rule_key = 'supplier_otif_alert_pct'"
+    ).fetchone()
+    alert_pct = float(alert_row[0]) if alert_row else 88.0
+    rows = conn.execute(
+        """
+        SELECT
+            sup.supplier_id,
+            sup.supplier_name,
+            sup.region,
+            sup.country,
+            sup.contract_lead_days,
+            COUNT(a.asn_id) AS receipt_count,
+            ROUND(100.0 * SUM(CASE WHEN a.actual_receipt_date <= a.promised_date THEN 1 ELSE 0 END) / NULLIF(COUNT(a.asn_id), 0), 1) AS on_time_pct,
+            ROUND(100.0 * SUM(CASE WHEN a.quality_passed_qty >= po.ordered_qty THEN 1 ELSE 0 END) / NULLIF(COUNT(a.asn_id), 0), 1) AS in_full_pct,
+            ROUND(100.0 * SUM(CASE WHEN a.actual_receipt_date <= a.promised_date AND a.quality_passed_qty >= po.ordered_qty THEN 1 ELSE 0 END) / NULLIF(COUNT(a.asn_id), 0), 1) AS otif_pct,
+            ROUND(AVG(julianday(a.actual_receipt_date) - julianday(a.promised_date)), 1) AS avg_lead_drift_days
+        FROM suppliers sup
+        INNER JOIN asn_receipts a ON a.supplier_id = sup.supplier_id AND a.is_duplicate = 0 AND a.hub_code = ?
+        INNER JOIN purchase_orders po ON po.po_id = a.po_id
+        GROUP BY sup.supplier_id, sup.supplier_name, sup.region, sup.country, sup.contract_lead_days
+        ORDER BY otif_pct DESC, sup.supplier_id ASC
+        """,
+        (hub,),
+    ).fetchall()
+    result: list[dict[str, Any]] = []
+    for idx, r in enumerate(rows, start=1):
+        item = dict(r)
+        item["otif_rank"] = idx
+        item["otif_alert_pct"] = alert_pct
+        item["is_below_otif_alert"] = 1 if float(item["otif_pct"] or 0.0) < alert_pct else 0
+        result.append(item)
+    return result
 
 
 def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict[str, Any]:
@@ -93,9 +143,6 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
             """
         ).fetchall()
     )
-    supplier_otif = _rows_dicts(
-        conn.execute("SELECT * FROM v_supplier_otif_scorecard ORDER BY otif_rank ASC").fetchall()
-    )
     forecast_summary = _rows_dicts(
         conn.execute(
             """
@@ -111,6 +158,9 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
 
     if hub == "ALL":
         kpis = dict(net_kpis)
+        supplier_otif = _rows_dicts(
+            conn.execute("SELECT * FROM v_supplier_otif_scorecard ORDER BY otif_rank ASC").fetchall()
+        )
         monthly = _rows_dicts(
             conn.execute(
                 """
@@ -126,7 +176,6 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
                 """
             ).fetchall()
         )
-        # Compute network 3-mo moving average cleanly in Python
         revs = [float(m["ordered_revenue_eur"] or 0.0) for m in monthly]
         for idx, m in enumerate(monthly):
             window = revs[max(0, idx - 2) : idx + 1]
@@ -147,6 +196,7 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
         )
     else:
         row_h = next((h for h in hub_perf if h["hub_code"] == hub), None)
+        supplier_otif = _build_hub_supplier_otif(conn, hub)
         kpis = dict(net_kpis)
         if row_h:
             kpis["fill_rate_pct"] = row_h["fill_rate_pct"]
@@ -157,16 +207,49 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
             kpis["stockout_risk_skus"] = row_h["stockout_risk_skus"]
             kpis["reorder_due_skus"] = row_h["reorder_due_skus"]
             kpis["open_exceptions_count"] = row_h["open_exceptions"]
-            twm_hub = conn.execute(
-                """
-                SELECT COUNT(*), COALESCE(ROUND(SUM(exposure_eur), 2), 0.0)
-                FROM v_three_way_match
-                WHERE hub_code = ? AND match_status IN ('PRICE_HOLD', 'QTY_HOLD', 'NO_GR_HOLD')
-                """,
+
+        # Hub-scoped sub-metrics so KPI card badges stay internally consistent.
+        kpis["excess_skus"] = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM v_inventory_health WHERE hub_code = ? AND health_status = 'EXCESS'",
                 (hub,),
-            ).fetchone()
-            kpis["three_way_holds_count"] = int(twm_hub[0])
-            kpis["three_way_exposure_eur"] = float(twm_hub[1])
+            ).fetchone()[0]
+        )
+        kpis["open_critical_exceptions"] = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM reconciliation_exceptions WHERE hub_code = ? AND status = 'OPEN' AND severity = 'CRITICAL'",
+                (hub,),
+            ).fetchone()[0]
+        )
+        kpis["pending_po_approvals"] = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM purchase_orders WHERE hub_code = ? AND status = 'PENDING_APPROVAL'",
+                (hub,),
+            ).fetchone()[0]
+        )
+        kpis["avg_forecast_mape_pct"] = float(
+            conn.execute(
+                "SELECT COALESCE(ROUND(AVG(mape_pct), 1), 0.0) FROM v_forecast_accuracy WHERE hub_code = ?",
+                (hub,),
+            ).fetchone()[0]
+        )
+        if supplier_otif:
+            kpis["supplier_otif_pct"] = round(
+                sum(float(s["otif_pct"] or 0.0) for s in supplier_otif) / len(supplier_otif), 1
+            )
+            kpis["suppliers_below_alert"] = sum(int(s["is_below_otif_alert"]) for s in supplier_otif)
+
+        twm_hub = conn.execute(
+            """
+            SELECT COUNT(*), COALESCE(ROUND(SUM(exposure_eur), 2), 0.0)
+            FROM v_three_way_match
+            WHERE hub_code = ? AND match_status IN ('PRICE_HOLD', 'QTY_HOLD', 'NO_GR_HOLD')
+            """,
+            (hub,),
+        ).fetchone()
+        kpis["three_way_holds_count"] = int(twm_hub[0])
+        kpis["three_way_exposure_eur"] = float(twm_hub[1])
+
         monthly = _rows_dicts(
             conn.execute(
                 "SELECT * FROM v_monthly_demand_trend WHERE hub_code = ? ORDER BY month ASC",
@@ -195,7 +278,7 @@ def _build_executive_bi(conn: sqlite3.Connection, hub_code: str = "ALL") -> dict
         "est_hours_saved_wk": net_kpis.get("est_hours_saved_wk", 0.0),
         "three_way_exposure_eur": kpis.get("three_way_exposure_eur", 0.0),
         "excess_inventory_eur": kpis.get("excess_inventory_eur", 0.0),
-        "avg_forecast_mape_pct": net_kpis.get("avg_forecast_mape_pct", 0.0),
+        "avg_forecast_mape_pct": kpis.get("avg_forecast_mape_pct", 0.0),
     }
 
     return {
@@ -253,7 +336,6 @@ def _export_csv(columns: list[str], rows: list[list[Any]]) -> dict[str, str]:
     writer.writerow(columns)
     for r in rows:
         writer.writerow(["" if v is None else v for v in r])
-    # Prefix UTF-8 BOM for clean Excel opening
     return {
         "filename": "meridian_ops_query_export.csv",
         "content_type": "text/csv;charset=utf-8",
@@ -301,6 +383,7 @@ def dispatch(action: str, payload: dict[str, Any] | None = None) -> dict[str, An
     db_path = _STATE["db_path"]
     sql_dir = _STATE["sql_dir"]
     as_of_date = ""
+    mutated = False
 
     try:
         if action == "reset_demo":
@@ -312,6 +395,7 @@ def dispatch(action: str, payload: dict[str, Any] | None = None) -> dict[str, An
                 shift_info = shift_dates_to_today(conn, target_d)
                 data = _bootstrap_payload(conn, shift_info)
                 as_of_date = data["as_of_date"]
+                mutated = True
             finally:
                 conn.close()
         else:
@@ -337,11 +421,7 @@ def dispatch(action: str, payload: dict[str, Any] | None = None) -> dict[str, An
                 elif action == "get_schema_catalog":
                     data = _get_schema_catalog(conn)
                 elif action == "run_sql":
-                    data = run_readonly_sql(
-                        conn,
-                        str(req.get("sql", "")),
-                        max_rows=int(req.get("max_rows", 500)),
-                    )
+                    data = run_readonly_sql(conn, str(req.get("sql", "")), max_rows=int(req.get("max_rows", 500)))
                 elif action == "get_saved_queries":
                     data = {
                         "queries": _rows_dicts(
@@ -358,6 +438,88 @@ def dispatch(action: str, payload: dict[str, Any] | None = None) -> dict[str, An
                     data = _export_csv(cols, rows)
                 elif action == "get_slice_preview_counts":
                     data = _get_slice_counts(conn)
+                # v1.0 Live Operations Actions
+                elif action == "get_replenishment":
+                    data = ops.get_replenishment_workspace(
+                        conn, str(req.get("hub_code", "ALL")), str(req.get("sku_filter", ""))
+                    )
+                elif action == "run_mrp":
+                    data = ops.run_mrp(conn, str(req.get("actor_role", "Ops Coordinator")), str(req.get("hub_code", "ALL")))
+                    mutated = True
+                elif action == "decide_po":
+                    data = ops.decide_po(
+                        conn,
+                        str(req.get("actor_role", "Ops Coordinator")),
+                        str(req.get("po_id", "")),
+                        str(req.get("decision", "")),
+                        str(req.get("note", "")),
+                    )
+                    mutated = True
+                elif action == "draft_manual_po":
+                    data = ops.draft_manual_po(
+                        conn,
+                        str(req.get("actor_role", "Ops Coordinator")),
+                        str(req.get("sku_id", "")),
+                        str(req.get("hub_code", "RTM")),
+                        int(req.get("qty", 50)),
+                    )
+                    mutated = True
+                elif action == "update_rule":
+                    data = update_rule(
+                        conn,
+                        str(req.get("actor_role", "Ops Coordinator")),
+                        str(req.get("rule_key", "")),
+                        req.get("rule_value"),
+                    )
+                    mutated = True
+                elif action == "get_sync":
+                    data = ops.get_sync_workspace(conn, str(req.get("hub_code", "ALL")))
+                elif action == "run_sync":
+                    data = ops.run_sync(
+                        conn,
+                        str(req.get("actor_role", "Ops Coordinator")),
+                        str(req.get("batch_label", "daily-erp-wms-sync")),
+                        bool(req.get("inject_messy", False)),
+                    )
+                    mutated = data.get("status") != "SKIPPED_IDEMPOTENT"
+                elif action == "get_sample_csv":
+                    data = ops.get_sample_csv()
+                elif action == "upload_csv":
+                    data = ops.upload_csv(
+                        conn,
+                        str(req.get("actor_role", "Ops Coordinator")),
+                        str(req.get("filename", "upload.csv")),
+                        str(req.get("csv_text", "")),
+                    )
+                    mutated = data.get("status") != "SKIPPED_IDEMPOTENT"
+                elif action == "resolve_exception":
+                    data = ops.resolve_exception(
+                        conn,
+                        str(req.get("actor_role", "Ops Coordinator")),
+                        str(req.get("exc_id", "")),
+                        str(req.get("resolution_action", "RESOLVED")),
+                        str(req.get("note", "")),
+                    )
+                    mutated = True
+                elif action == "run_nightly_batch":
+                    data = ops.run_nightly_batch(conn, str(req.get("actor_role", "Ops Coordinator")))
+                    mutated = True
+                elif action == "run_what_if":
+                    commit = bool(req.get("commit_mitigation", False))
+                    data = ops.run_what_if(
+                        conn,
+                        float(req.get("demand_mult", 1.0)),
+                        int(req.get("eu_lead_delta", 0)),
+                        int(req.get("asia_lead_delta", 0)),
+                        str(req.get("hub_code", "ALL")),
+                        commit,
+                        str(req.get("actor_role", "Ops Coordinator")),
+                    )
+                    mutated = commit and int(data.get("drafted_pos", 0)) > 0
+                elif action == "get_ops_docs":
+                    data = ops.get_ops_docs(conn, sql_dir)
+                elif action == "export_pack":
+                    data = ops.export_pack(conn, str(req.get("format", "xlsx")))
                 else:
                     raise SandboxError("UNKNOWN_ACTION", f"Unsupported RPC action '{action}'.")
                 as_of_date = get_anchor_date(conn)
@@ -373,6 +535,7 @@ def dispatch(action: str, payload: dict[str, Any] | None = None) -> dict[str, An
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
                 "action": action,
                 "version": __version__,
+                "mutated": mutated,
             },
         }
     except SandboxError as exc:
@@ -385,9 +548,10 @@ def dispatch(action: str, payload: dict[str, Any] | None = None) -> dict[str, An
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
                 "action": action,
                 "version": __version__,
+                "mutated": False,
             },
         }
-    except Exception as exc:  # pragma: no cover - defensive RPC boundary
+    except Exception as exc:  # pragma: no cover
         return {
             "ok": False,
             "data": None,
@@ -397,5 +561,6 @@ def dispatch(action: str, payload: dict[str, Any] | None = None) -> dict[str, An
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
                 "action": action,
                 "version": __version__,
+                "mutated": False,
             },
         }

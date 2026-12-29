@@ -208,16 +208,16 @@ class SchemaAndViewsTest(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_abc_xyz_populates_all_three_variability_classes(self) -> None:
+    def test_abc_xyz_populates_all_nine_cells(self) -> None:
         conn = get_connection(self.db_path)
         try:
             counts = dict(
                 conn.execute(
-                    "SELECT xyz_class, COUNT(*) FROM v_abc_xyz_matrix GROUP BY xyz_class"
+                    "SELECT abc_xyz_class, COUNT(*) FROM v_abc_xyz_matrix GROUP BY abc_xyz_class"
                 ).fetchall()
             )
-            for cls in ("X", "Y", "Z"):
-                self.assertGreater(counts.get(cls, 0), 0, f"XYZ class {cls} is empty: {counts}")
+            for cls in ("AX", "AY", "AZ", "BX", "BY", "BZ", "CX", "CY", "CZ"):
+                self.assertGreater(counts.get(cls, 0), 0, f"ABC/XYZ cell {cls} is empty: {counts}")
         finally:
             conn.close()
 

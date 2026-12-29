@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from typing import Any
@@ -13,7 +14,6 @@ ALLOWED_ACTIONS = {
     sqlite3.SQLITE_RECURSIVE,
 }
 
-# Human-readable labels for common denied operations
 ACTION_NAMES = {
     sqlite3.SQLITE_INSERT: "INSERT",
     sqlite3.SQLITE_UPDATE: "UPDATE",
@@ -31,6 +31,11 @@ ACTION_NAMES = {
     sqlite3.SQLITE_REINDEX: "REINDEX",
     sqlite3.SQLITE_TRANSACTION: "TRANSACTION",
 }
+
+# Mask SQL comments and quoted string literals before checking for stacked statements.
+_LITERAL_OR_COMMENT_RE = re.compile(
+    r"--[^\n]*|/\*[\s\S]*?\*/|'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\""
+)
 
 
 class SandboxError(Exception):
@@ -58,6 +63,14 @@ def _strip_leading_comments(sql: str) -> str:
     return text
 
 
+def _has_stacked_statement(sql: str) -> bool:
+    """Return True if SQL contains a semicolon outside comments/literals before the end."""
+    masked = _LITERAL_OR_COMMENT_RE.sub(" ", sql).strip()
+    if masked.endswith(";"):
+        masked = masked[:-1].strip()
+    return ";" in masked
+
+
 def run_readonly_sql(
     conn: sqlite3.Connection,
     sql: str,
@@ -69,13 +82,15 @@ def run_readonly_sql(
     if not cleaned:
         raise SandboxError("VALIDATION_ERROR", "SQL query cannot be empty.")
 
-    # Reject multi-statement smuggling (ignore trailing single semicolon)
-    body = cleaned.rstrip().rstrip(";").strip()
-    if ";" in body:
+    if _has_stacked_statement(cleaned):
         raise SandboxError(
             "SQL_FORBIDDEN",
             "Only a single SELECT/WITH statement is permitted in the read-only SQL Workbench.",
         )
+
+    body = cleaned.rstrip()
+    if body.endswith(";"):
+        body = body[:-1].strip()
 
     cap = max(1, min(int(max_rows), 500))
     denied_reasons: list[str] = []

@@ -173,13 +173,25 @@
   display: none;
 }
 
-/* Tablet */
+/* Tighter laptop / tablet breakpoints */
+@media (max-width: 1380px) {
+  .topbar .hide-desktop-tight,
+  .topbar-center .hub-label {
+    display: none !important;
+  }
+  .topbar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .topbar .btn {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+}
+
 @media (max-width: 1180px) {
   .kpi-grid, .impact-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .topbar-center .hub-label {
-    display: none;
   }
 }
 

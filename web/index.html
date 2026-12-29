@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="notion">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Meridian Ops: Supply Chain &amp; Procurement Control Tower</title>
-  <meta name="description" content="In-browser Benelux Supply Chain, Inventory &amp; Procurement Control Tower running Python 3.12 + SQLite in WebAssembly. Zero backend, zero tracking, 100% synthetic data." />
+  <meta name="description" content="In-browser Benelux Supply Chain, Inventory &amp; Procurement Control Tower running Python 3.12 and SQLite in WebAssembly. Zero backend, zero tracking, 100% synthetic data." />
   <link rel="stylesheet" href="./css/themes.css" />
   <link rel="stylesheet" href="./css/layout.css" />
   <link rel="stylesheet" href="./css/components.css" />
@@ -19,9 +19,9 @@
         <span class="brand-mark" aria-hidden="true">M</span>
         <div class="brand-text">
           <span class="brand-title">Meridian Ops</span>
-          <span class="brand-sub">RTM · EIN · ANR · v0.1.1</span>
+          <span class="brand-sub">RTM · EIN · ANR · v1.0</span>
         </div>
-        <span id="asOfBadge" class="badge badge-neutral mono hide-mobile" title="Dates shift relative to today on load">Data as of …</span>
+        <span id="asOfBadge" class="badge badge-neutral mono hide-desktop-tight" title="Dates align to today on first visit and advance with Nightly Batch">Data as of …</span>
       </div>
 
       <div class="topbar-center">
@@ -34,11 +34,13 @@
         </div>
 
         <label class="sr-only" for="roleSwitcher">Active Role</label>
-        <select id="roleSwitcher" class="select-pill" title="Active Role">
+        <select id="roleSwitcher" class="select-pill" title="Active Role (enforces Maker-Checker SoD rules)">
           <option value="Ops Coordinator">Ops Coordinator</option>
           <option value="Procurement Approver">Procurement Approver</option>
           <option value="Systems Admin">Systems Admin</option>
         </select>
+
+        <button id="btnAdvanceDayTop" class="btn btn-xs hide-desktop-tight" type="button" title="Run 6-step Nightly Batch and advance clock +1 day">+1d Batch</button>
       </div>
 
       <div class="topbar-right">
@@ -46,26 +48,31 @@
           <span class="dot pulsing"></span>
           <span>Preview</span>
         </span>
-        <button id="btnResetDemo" class="btn btn-ghost hide-mobile" type="button" title="Reset SQLite database">Reset Demo</button>
-        <button id="btnArchModal" class="btn hide-mobile" type="button">Arch &amp; ERD</button>
-        <button id="btnContactModal" class="btn btn-primary" type="button">About · Author</button>
+        <button id="btnThemeToggle" class="btn hide-mobile" type="button" title="Toggle Notion Minimalist / DuckDuckGo Colorful theme">DDG</button>
+        <div class="dropdown-wrap hide-mobile">
+          <button id="btnExportsMenu" class="btn" type="button" aria-expanded="false" aria-haspopup="menu">Export ▾</button>
+          <div id="exportsMenu" class="dropdown-menu" role="menu">
+            <button class="dropdown-item" data-export="xlsx" type="button" role="menuitem">Excel Workbook (.xlsx, 5 sheets)</button>
+            <button class="dropdown-item" data-export="csv_po" type="button" role="menuitem">Purchase Orders (.csv, UTF-8)</button>
+            <button class="dropdown-item" data-export="json_dispatches" type="button" role="menuitem">Outbound Dispatches (.json)</button>
+            <button class="dropdown-item" data-export="sqlite" type="button" role="menuitem">Live Database (.sqlite)</button>
+            <button class="dropdown-item" data-export="print" type="button" role="menuitem">Print Executive Brief (PDF)</button>
+          </div>
+        </div>
+        <button id="btnResetDemo" class="btn btn-ghost hide-mobile" type="button" title="Reset SQLite database (available to all roles)">Reset</button>
+        <button id="btnArchModal" class="btn hide-tablet" type="button">Arch</button>
+        <button id="btnContactModal" class="btn btn-primary" type="button">About</button>
       </div>
     </header>
 
     <!-- Desktop Left Rail -->
     <aside class="rail" aria-label="Primary Navigation">
       <nav class="rail-nav">
-        <span class="rail-section-label">Live in v0.1.1</span>
+        <span class="rail-section-label">Control Tower</span>
         <button class="nav-btn active" data-view="bi" type="button">
           <span class="nav-btn-left"><span>◈</span><span class="nav-label">Executive BI</span></span>
-          <span class="nav-count live">Live</span>
+          <span class="nav-count live">KPI</span>
         </button>
-        <button class="nav-btn" data-view="sql" type="button">
-          <span class="nav-btn-left"><span>⌘</span><span class="nav-label">SQL Workbench</span></span>
-          <span class="nav-count live">10v</span>
-        </button>
-
-        <span class="rail-section-label">Next Slices (Seeded)</span>
         <button class="nav-btn" data-view="replenishment" type="button">
           <span class="nav-btn-left"><span>↻</span><span class="nav-label">Replenishment &amp; POs</span></span>
           <span id="badgePendingPOs" class="nav-count alert">–</span>
@@ -76,17 +83,22 @@
         </button>
         <button class="nav-btn" data-view="whatif" type="button">
           <span class="nav-btn-left"><span>⚡</span><span class="nav-label">What-If &amp; Batch</span></span>
-          <span class="nav-count">v0.4</span>
+          <span class="nav-count">Sim</span>
+        </button>
+        <button class="nav-btn" data-view="sql" type="button">
+          <span class="nav-btn-left"><span>⌘</span><span class="nav-label">SQL Workbench</span></span>
+          <span class="nav-count live">10v</span>
         </button>
         <button class="nav-btn" data-view="docs" type="button">
           <span class="nav-btn-left"><span>▤</span><span class="nav-label">Ops Docs</span></span>
-          <span class="nav-count">v1.0</span>
+          <span class="nav-count">SOP</span>
         </button>
       </nav>
 
       <div class="rail-footer">
         <div id="railDbMeta" class="rail-meta mono">Loading SQLite stats…</div>
-        <button id="btnStartTourRail" class="btn btn-xs" type="button">60s Tour</button>
+        <div id="railCacheState" class="rail-privacy">IndexedDB ready</div>
+        <button id="btnStartTourRail" class="btn btn-xs" type="button">60s Guided Tour</button>
         <div class="rail-privacy">Zero cookies · Zero trackers · Local fonts</div>
       </div>
     </aside>
@@ -103,19 +115,18 @@
 
       <!-- VIEW 1: Executive BI -->
       <section id="view-bi" class="view-panel active" aria-label="Executive BI Overview">
-        <!-- First-Visit Intro Strip -->
         <div id="introBanner" class="intro-banner" role="region" aria-label="Portfolio Introduction">
           <div class="intro-top">
             <div>
-              <h2 class="intro-title">Meridian Ops: Python + SQL Supply Chain Control Tower</h2>
-              <p class="intro-desc">An interactive Business Systems, Automation &amp; BI portfolio app by <strong>Deni Dosh</strong>. Real Python 3.12 + SQLite runs directly in your browser with no backend server and no tracking.</p>
+              <h2 class="intro-title">Meridian Ops: A Working Control Tower for Operations, Purchasing &amp; Data</h2>
+              <p class="intro-desc">In simple words: companies lose money when warehouse stock, supplier deliveries, and invoices stop matching. <strong>Meridian Ops</strong> puts them in one screen, flags mistakes automatically, enforces two-person sign-off on large orders, and lets you inspect the exact Python and SQL logic right in your browser.</p>
             </div>
             <button id="btnDismissIntro" class="btn btn-ghost btn-xs" type="button" aria-label="Dismiss intro">✕</button>
           </div>
           <ul class="intro-bullets">
-            <li>16-Table SQLite Schema &amp; Dynamic 3-Way Match</li>
-            <li>Weekly SES Forecasts (WAPE) &amp; MRP Views</li>
-            <li>Read-Only SQL Workbench with Authorizer</li>
+            <li>Catches stock drift &amp; invoice errors</li>
+            <li>Blocks self-approval (Maker-Checker SoD)</li>
+            <li>Runs 100% locally in your browser</li>
           </ul>
           <div class="intro-actions">
             <button id="btnIntroTour" class="btn btn-primary" type="button">Take 60s Tour</button>
@@ -128,58 +139,56 @@
         <div class="view-header">
           <div>
             <h1 class="view-title">Executive BI Overview</h1>
-            <p class="view-subtitle">Network performance across Rotterdam, Eindhoven &amp; Antwerp. Click <span class="mono">&lt;/&gt; SQL</span> on any card to inspect the backing query.</p>
+            <p class="view-subtitle">Live performance across Rotterdam, Eindhoven &amp; Antwerp. Click <span class="mono">&lt;/&gt; SQL</span> on any card to inspect the backing query.</p>
           </div>
           <span id="hubPillActive" class="badge badge-neutral mono">Scope: All Hubs (RTM · EIN · ANR)</span>
         </div>
 
-        <!-- Collapsible STAR Business Case -->
         <details class="card star-card">
           <summary>
-            <span>Business Case Summary (STAR): Why Meridian Ops Exists</span>
-            <span class="badge badge-info">Coordinator Context ▾</span>
+            <span>Business Case Summary (STAR): Problem, Architecture &amp; Measurable Controls</span>
+            <span class="badge badge-info">Context ▾</span>
           </summary>
           <div class="star-grid">
             <div class="star-item">
               <strong>Situation</strong>
-              <p>Meridian Technische Groothandel B.V. ran replenishment across 3 Benelux hubs in disconnected spreadsheets. ERP stock, WMS bin counts, ASNs, and supplier invoices drifted weekly.</p>
+              <p>A Benelux technical distributor manages stock across 3 hubs using disconnected spreadsheets. ERP counts, warehouse scans, shipping notices, and supplier invoices drift out of sync weekly.</p>
             </div>
             <div class="star-item">
               <strong>Task</strong>
-              <p>Replace manual reconciliation with one auditable Control Tower enforcing data quality, MRP replenishment, dynamic 3-Way Matching, and Separation of Duties.</p>
+              <p>Build one auditable control tower to surface stockout risks early, catch billing discrepancies automatically, and enforce clear approval roles before money leaves the business.</p>
             </div>
             <div class="star-item">
               <strong>Action</strong>
-              <p>Built a Dual-Runtime Python 3.12 + SQLite core (16 tables, 10 views, weekly SES forecasting, read-only SQL authorizer, evergreen date-shift) behind a static browser UI.</p>
+              <p>Engineered a Dual-Runtime Python 3.12 + SQLite core (16 tables, 10 views, weekly SES forecasting, dynamic 3-Way Match, Maker-Checker SoD, and idempotent pipelines) in a zero-backend web app.</p>
             </div>
             <div class="star-item">
               <strong>Result (Auditable)</strong>
-              <p>The impact strip below surfaces live SQL counts for touchless POs, caught exceptions, estimated triage hours, held invoice exposure, and excess stock value.</p>
+              <p>Every figure below links straight to SQL: touchless PO share, caught exceptions, transparent weekly triage estimate, held invoice value, and excess inventory capital.</p>
             </div>
           </div>
         </details>
 
-        <!-- Auditable Automation Impact Strip -->
         <section class="impact-strip" aria-label="Automation Impact Metrics">
           <div class="impact-header">
             <span class="impact-title">Automation Impact Strip · Auditable SQL Figures</span>
             <button class="btn btn-xs" data-sql-view="v_executive_kpis" type="button">&lt;/&gt; SQL</button>
           </div>
-          <div class="impact-grid" id="impactGrid">
+          <div class="impact-grid">
             <div class="impact-tile">
-              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="Share of Purchase Orders auto-approved by SYSTEM_RULE below the €2,500 governance cap.">Touchless PO Rate</span></div>
+              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="Share of Purchase Orders auto-approved by SYSTEM_RULE below the governance cap.">Touchless PO Rate</span></div>
               <div class="impact-value" id="roiTouchless">–</div>
             </div>
             <div class="impact-tile">
-              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="Total ERP-WMS, duplicate ASN, stale scan, and 3-Way Match exceptions detected by SQL rules.">Exceptions Caught</span></div>
+              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="Total ERP-WMS, duplicate ASN, stale scan, CSV quarantine, and 3-Way Match exceptions detected.">Exceptions Caught</span></div>
               <div class="impact-value" id="roiExceptions">–</div>
             </div>
             <div class="impact-tile">
-              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="Transparent estimate: 10 min per touchless PO averaged over 52 weeks + 15 min per open exception triaged.">Est. Hours Saved / wk</span></div>
+              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="Estimate: 10 min per touchless PO averaged over 52 weeks + 15 min per open exception triaged.">Est. Hours Saved / wk</span></div>
               <div class="impact-value" id="roiHours">–</div>
             </div>
             <div class="impact-tile">
-              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="Direct EUR sum of supplier invoices currently held by v_three_way_match (PRICE_HOLD, QTY_HOLD, NO_GR_HOLD).">3-Way Holds Protected</span></div>
+              <div class="impact-label"><span class="glossary-term" tabindex="0" data-tooltip="EUR value of supplier invoices currently held by dynamic v_three_way_match controls.">3-Way Holds Protected</span></div>
               <div class="impact-value" id="roiTwmProtected">–</div>
             </div>
             <div class="impact-tile">
@@ -189,7 +198,6 @@
           </div>
         </section>
 
-        <!-- 5 ERP KPI Cards -->
         <section class="kpi-grid" aria-label="Core ERP KPIs">
           <article class="card kpi-card">
             <div class="kpi-head">
@@ -202,7 +210,7 @@
 
           <article class="card kpi-card">
             <div class="kpi-head">
-              <span class="kpi-label"><span class="glossary-term" tabindex="0" data-tooltip="On-Time In-Full: Goods Receipts (GR/ASN) arriving on or before promised date with 100% quality-passed PO quantity.">Supplier OTIF</span></span>
+              <span class="kpi-label"><span class="glossary-term" tabindex="0" data-tooltip="On-Time In-Full: Goods Receipts (GR/ASN) arriving on or before promised date with 100% quality-passed quantity.">Supplier OTIF</span></span>
               <button class="btn btn-xs" data-sql-view="v_supplier_otif_scorecard" type="button">&lt;/&gt; SQL</button>
             </div>
             <div class="kpi-value" id="kpiOtif">–</div>
@@ -211,7 +219,7 @@
 
           <article class="card kpi-card">
             <div class="kpi-head">
-              <span class="kpi-label"><span class="glossary-term" tabindex="0" data-tooltip="Projected 30-day revenue exposed to stockouts when net available + on-order stock falls short of forecasted demand.">Stockout Risk (30d)</span></span>
+              <span class="kpi-label"><span class="glossary-term" tabindex="0" data-tooltip="Projected 30-day revenue exposed when available + on-order stock falls short of forecasted demand.">Stockout Risk (30d)</span></span>
               <button class="btn btn-xs" data-sql-view="v_inventory_health" type="button">&lt;/&gt; SQL</button>
             </div>
             <div class="kpi-value" id="kpiStockoutRisk">–</div>
@@ -229,7 +237,7 @@
 
           <article class="card kpi-card">
             <div class="kpi-head">
-              <span class="kpi-label"><span class="glossary-term" tabindex="0" data-tooltip="Open cross-system exceptions across ERP vs WMS stock drift, duplicate ASNs, stale scans &amp; 3-Way Match invoice holds.">Open Exceptions</span></span>
+              <span class="kpi-label"><span class="glossary-term" tabindex="0" data-tooltip="Open cross-system exceptions across ERP vs WMS drift, duplicate ASNs, stale scans &amp; 3-Way Match holds.">Open Exceptions</span></span>
               <button class="btn btn-xs" data-sql-view="v_reconciliation_queue" type="button">&lt;/&gt; SQL</button>
             </div>
             <div class="kpi-value" id="kpiExceptions">–</div>
@@ -237,7 +245,6 @@
           </article>
         </section>
 
-        <!-- 2x2 ECharts Grid -->
         <section class="charts-grid" aria-label="Analytical Visualizations">
           <div class="card">
             <div class="chart-head">
@@ -284,12 +291,11 @@
           </div>
         </section>
 
-        <!-- Top At-Risk Material Master Table -->
         <section class="card">
           <div class="chart-head">
             <div>
               <h2 class="chart-title">Top At-Risk <span class="glossary-term" tabindex="0" data-tooltip="Central product registry storing SKU pricing, MOQ, order multiples, supplier links, and VAT rate.">Material Master</span> Positions</h2>
-              <p class="chart-sub">Sorted by 30-day stockout revenue exposure using live <span class="mono">v_inventory_health</span> SQL view</p>
+              <p class="chart-sub">Sorted by 30-day stockout exposure. Click <strong>MRP →</strong> on any row to inspect or replenish that SKU.</p>
             </div>
             <button class="btn btn-xs" data-sql-view="v_inventory_health" type="button">&lt;/&gt; SQL</button>
           </div>
@@ -308,17 +314,152 @@
                   <th class="num">WAPE %</th>
                   <th class="num">30d Risk (€)</th>
                   <th>Status</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody id="atRiskBody">
-                <tr><td colspan="11" class="table-empty-cell">Waiting for live SQLite query…</td></tr>
+                <tr><td colspan="12" class="table-empty-cell">Waiting for live SQLite query…</td></tr>
               </tbody>
             </table>
           </div>
         </section>
       </section>
 
-      <!-- VIEW 2: SQL Workbench -->
+      <!-- VIEW 2: Replenishment & POs (LIVE) -->
+      <section id="view-replenishment" class="view-panel" aria-label="Replenishment and Purchase Orders">
+        <div class="view-header">
+          <div>
+            <h1 class="view-title">Replenishment &amp; PO Approval Queue (<span class="glossary-term" tabindex="0" data-tooltip="Material Requirements Planning: computes Safety Stock, Reorder Points, and MOQ-rounded Purchase Orders.">MRP</span>)</h1>
+            <p class="view-subtitle">Auto-approves POs below the cap and enforces Maker-Checker SoD (<span class="mono">creator ≠ approver</span>) on higher-value orders.</p>
+          </div>
+          <div class="row-gap-sm">
+            <input id="mrpSkuFilter" class="input-sm" type="search" placeholder="Filter SKU or item…" aria-label="Filter MRP by SKU" />
+            <button id="btnRunMrp" class="btn btn-primary" type="button">Run MRP Sweep</button>
+            <button id="btnExportXlsxInline" class="btn" type="button">Export .xlsx</button>
+          </div>
+        </div>
+
+        <div id="mrpStatusBar" class="inline-note-bar initial-hidden"></div>
+
+        <div class="subtabs" role="tablist" aria-label="Replenishment sections">
+          <button class="subtab-btn active" data-subtab="po-queue" type="button">Approval Queue</button>
+          <button class="subtab-btn" data-subtab="mrp-candidates" type="button">MRP Candidates</button>
+          <button class="subtab-btn" data-subtab="gov-rules" type="button">Governance Rules (Live)</button>
+          <button class="subtab-btn" data-subtab="forecasts" type="button">Forecast Accuracy (WAPE)</button>
+          <button class="subtab-btn" data-subtab="dispatches" type="button">Outbound Dispatches &amp; Audit</button>
+        </div>
+
+        <div id="rep-po-queue" class="card stack-sm"></div>
+        <div id="rep-mrp-candidates" class="card stack-sm hidden"></div>
+        <div id="rep-gov-rules" class="card stack-sm hidden"></div>
+        <div id="rep-forecasts" class="card stack-sm hidden"></div>
+        <div id="rep-dispatches" class="card stack-sm hidden"></div>
+      </section>
+
+      <!-- VIEW 3: Sync & 3-Way Match (LIVE) -->
+      <section id="view-sync" class="view-panel" aria-label="ERP WMS Sync and Three-Way Match">
+        <div class="view-header">
+          <div>
+            <h1 class="view-title">ERP↔WMS Sync, Safe CSV &amp; <span class="glossary-term" tabindex="0" data-tooltip="Procure-to-Pay control comparing Purchase Order, Goods Receipt (ASN), and Supplier Invoice before approving payment.">Three-Way Match</span></h1>
+            <p class="view-subtitle">Test SHA-256 idempotency, upload messy CSV files with quarantine reporting, and resolve dynamic invoice holds.</p>
+          </div>
+          <div class="row-gap-sm">
+            <button id="btnRunSync" class="btn btn-primary" type="button">Run Daily Sync</button>
+            <button id="btnRunSyncRepeat" class="btn" type="button" title="Triggers the exact same batch key to demonstrate SKIPPED_IDEMPOTENT">Test Idempotency</button>
+            <button id="btnInjectMessy" class="btn btn-danger-outline" type="button">Inject Messy Batch</button>
+          </div>
+        </div>
+
+        <div id="syncStatusBar" class="inline-note-bar initial-hidden"></div>
+
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <h2 class="chart-title">Custom WMS CSV Ingestion &amp; Quarantine</h2>
+              <p class="chart-sub">Validates headers, foreign keys, and integers. Defective rows quarantine; XSS strings render harmlessly as plain text.</p>
+            </div>
+            <div class="row-gap-sm">
+              <button id="btnDownloadSampleCsv" class="btn" type="button">Download Messy Sample CSV</button>
+              <label class="btn btn-primary upload-label" for="csvFileInput">Upload CSV</label>
+              <input id="csvFileInput" class="file-input-hidden" type="file" accept=".csv,text/csv" />
+            </div>
+          </div>
+          <div id="csvQuarantineBox" class="stack-sm initial-hidden"></div>
+        </div>
+
+        <div class="subtabs" role="tablist" aria-label="Sync and match sections">
+          <button class="subtab-btn active" data-sync-tab="exceptions" type="button">Exception Queue</button>
+          <button class="subtab-btn" data-sync-tab="threeway" type="button">Three-Way Match Holds</button>
+          <button class="subtab-btn" data-sync-tab="runs" type="button">Pipeline Runs Ledger</button>
+        </div>
+
+        <div id="sync-exceptions" class="card stack-sm"></div>
+        <div id="sync-threeway" class="card stack-sm hidden"></div>
+        <div id="sync-runs" class="card stack-sm hidden"></div>
+      </section>
+
+      <!-- VIEW 4: What-If & Nightly Batch (LIVE) -->
+      <section id="view-whatif" class="view-panel" aria-label="What-If Simulator and Nightly Batch">
+        <div class="view-header">
+          <div>
+            <h1 class="view-title">Nightly Batch Clock &amp; Shadow What-If Simulator</h1>
+            <p class="view-subtitle">Advance the operational clock one day via a 6-step orchestrated pipeline, or stress-test supply disruptions without mutating live stock.</p>
+          </div>
+          <button id="btnRunNightlyBatch" class="btn btn-primary" type="button">Run Nightly Batch (+1 Day)</button>
+        </div>
+
+        <div class="card stack-sm">
+          <div class="row-between">
+            <div>
+              <h2 class="chart-title">6-Step Nightly Orchestration Timeline</h2>
+              <p class="chart-sub">Order Sync → Goods Receipt &amp; 3-Way Match → SES Forecast → MRP Sweep → Earned Autonomy → KPI Snapshot</p>
+            </div>
+            <span id="batchDatePill" class="badge badge-neutral mono">Clock: …</span>
+          </div>
+          <div id="batchTimeline" class="timeline-list">
+            <div class="inline-note-bar">Click <strong>Run Nightly Batch (+1 Day)</strong> to execute the chained operational pipeline and advance the business date.</div>
+          </div>
+        </div>
+
+        <div class="card stack-sm">
+          <div class="row-between">
+            <div>
+              <h2 class="chart-title">Shadow What-If Disruption Simulator</h2>
+              <p class="chart-sub">Test shocks non-destructively against live SQLite baseline. Optional button drafts mitigation POs into the Approval Queue.</p>
+            </div>
+            <button id="btnCommitMitigation" class="btn btn-danger-outline" type="button">Draft Mitigation POs</button>
+          </div>
+
+          <div class="row-gap-sm">
+            <button class="btn btn-xs" data-preset="baseline" type="button">Baseline (Reset)</button>
+            <button class="btn btn-xs" data-preset="port" type="button">Rotterdam Port +10d</button>
+            <button class="btn btn-xs" data-preset="q4" type="button">Q4 Demand +35%</button>
+            <button class="btn btn-xs" data-preset="asia" type="button">Asia Supplier +21d</button>
+            <button class="btn btn-xs" data-preset="stress" type="button">Combined Stress (+20% / +10d)</button>
+          </div>
+
+          <div class="slider-grid">
+            <div class="slider-card">
+              <div class="row-between"><strong>Demand Multiplier</strong><span id="valDemandMult" class="mono">1.00×</span></div>
+              <input id="slDemandMult" type="range" min="0.7" max="2.0" step="0.05" value="1.0" aria-label="Demand multiplier" />
+            </div>
+            <div class="slider-card">
+              <div class="row-between"><strong>EU Lead-Time Delta</strong><span id="valEuDelta" class="mono">+0d</span></div>
+              <input id="slEuDelta" type="range" min="0" max="25" step="1" value="0" aria-label="EU lead-time delta in days" />
+            </div>
+            <div class="slider-card">
+              <div class="row-between"><strong>Asia Lead-Time Delta</strong><span id="valAsiaDelta" class="mono">+0d</span></div>
+              <input id="slAsiaDelta" type="range" min="0" max="35" step="1" value="0" aria-label="Asia lead-time delta in days" />
+            </div>
+          </div>
+
+          <div id="whatIfDeltas" class="delta-grid"></div>
+          <div id="chartWhatIf" class="chart-box-sm" role="img" aria-label="Baseline vs scenario stockout exposure chart"></div>
+          <div id="whatIfTableBox" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SQL Workbench (LIVE) -->
       <section id="view-sql" class="view-panel" aria-label="Read-Only SQL Workbench">
         <div class="view-header">
           <div>
@@ -331,7 +472,7 @@
         <div class="sql-workbench-grid">
           <div class="card schema-panel">
             <div>
-              <h2 class="schema-group-title">Saved Recruiter Queries</h2>
+              <h2 class="schema-group-title">Saved Queries</h2>
               <div id="savedQueriesList"></div>
             </div>
             <div>
@@ -355,7 +496,7 @@
               <button id="btnExportSqlCsv" class="btn" type="button" disabled>Export Results CSV</button>
             </div>
             <div id="sqlErrorBox" class="sql-alert initial-hidden" role="alert"></div>
-            <div class="sql-meta" id="sqlMetaBar">Ready. Click Run Query to execute against /tmp/meridian_ops.sqlite.</div>
+            <div class="sql-meta" id="sqlMetaBar">Ready. Click Run Query or pick any table/view on the left.</div>
             <div class="table-wrap sql-results-scroll">
               <table class="data-table" id="sqlResultsTable">
                 <thead id="sqlResultsHead"></thead>
@@ -368,62 +509,62 @@
         </div>
       </section>
 
-      <!-- VIEW 3: Upcoming v0.2 Preview -->
-      <section id="view-replenishment" class="view-panel" aria-label="Replenishment and Purchase Orders">
-        <div class="card slice-card">
-          <div class="badge badge-info fit-content">Scheduled for v0.2 · Target 2027-01-11 (DEN-82)</div>
-          <h1 class="view-title">Replenishment &amp; PO Approval Queue (<span class="glossary-term" tabindex="0" data-tooltip="Material Requirements Planning: computes Safety Stock, Reorder Points, and MOQ-rounded Purchase Orders.">MRP</span>)</h1>
-          <p class="view-subtitle">The SQL views and Maker-Checker columns (<span class="mono">created_by_role</span> / <span class="mono">approved_by_role</span>) are already populated in SQLite. Interactive approval controls, governance sliders, outbound JSON dispatches, and native <span class="mono">.xlsx</span> workbook export ship in <span class="mono">v0.2</span>.</p>
-          <div class="slice-metrics">
-            <div class="slice-metric"><div class="slice-metric-label">Pending PO Approvals</div><div class="slice-metric-val" id="prevPendingPOs">–</div></div>
-            <div class="slice-metric"><div class="slice-metric-label">Live MRP Candidates</div><div class="slice-metric-val" id="prevMrpCands">–</div></div>
-          </div>
-          <div class="row-gap-sm">
-            <button class="btn btn-primary" data-jump-query="Q06" type="button">Inspect MRP Candidates in SQL Workbench →</button>
-            <button class="btn" data-sql-view="v_replenishment_candidates" type="button">&lt;/&gt; View SQL</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 4: Upcoming v0.3 Preview -->
-      <section id="view-sync" class="view-panel" aria-label="ERP WMS Sync and Three-Way Match">
-        <div class="card slice-card">
-          <div class="badge badge-info fit-content">Scheduled for v0.3 · Target 2027-01-18 (DEN-83)</div>
-          <h1 class="view-title">ERP↔WMS Sync &amp; <span class="glossary-term" tabindex="0" data-tooltip="Procure-to-Pay control comparing Purchase Order, Goods Receipt (ASN), and Supplier Invoice before approving payment.">Three-Way Match</span></h1>
-          <p class="view-subtitle">All 16 tables including <span class="mono">supplier_invoices</span> and the dynamic <span class="mono">v_three_way_match</span> view are already live in SQLite. SHA-256 double-sync testing, custom CSV upload with quarantine reporting, and XSS payload tests ship in <span class="mono">v0.3</span>.</p>
-          <div class="slice-metrics">
-            <div class="slice-metric"><div class="slice-metric-label">Open Exceptions</div><div class="slice-metric-val" id="prevOpenExc">–</div></div>
-            <div class="slice-metric"><div class="slice-metric-label">3-Way Match Holds</div><div class="slice-metric-val" id="prevTwmHolds">–</div></div>
-          </div>
-          <div class="row-gap-sm">
-            <button class="btn btn-primary" data-jump-query="Q05" type="button">Inspect 3-Way Match Holds in SQL →</button>
-            <button class="btn" data-sql-view="v_three_way_match" type="button">&lt;/&gt; View SQL</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 5: Upcoming v0.4 Preview -->
-      <section id="view-whatif" class="view-panel" aria-label="What-If Simulator and Nightly Batch">
-        <div class="card slice-card">
-          <div class="badge badge-neutral fit-content">Scheduled for v0.4 · Target 2027-01-25 (DEN-84)</div>
-          <h1 class="view-title">Nightly Batch Clock, What-If Simulator &amp; DDG Theme</h1>
-          <p class="view-subtitle">Coming in <span class="mono">v0.4</span>: 6-step <strong>“Run Nightly Batch / Advance 1 Day”</strong> orchestration pipeline, port/demand disruption simulator with mitigation PO writeback, IndexedDB persistence, live <span class="mono">.sqlite</span> binary download, and the DuckDuckGo-inspired Colorful Light theme toggle.</p>
-          <button class="btn btn-primary fit-content" data-jump-query="Q02" type="button">Explore Stockout Exposure in SQL →</button>
-        </div>
-      </section>
-
-      <!-- VIEW 6: Upcoming v1.0 Preview -->
+      <!-- VIEW 6: Ops Docs (LIVE Coordinator Artifacts) -->
       <section id="view-docs" class="view-panel" aria-label="Operations Documentation">
-        <div class="card slice-card">
-          <div class="badge badge-neutral fit-content">Scheduled for v1.0 · Target 2027-02-01 (DEN-85)</div>
-          <h1 class="view-title">Ops Docs: Coordinator Artifacts</h1>
-          <p class="view-subtitle">Coming in <span class="mono">v1.0</span>: Procure-to-Pay process map, RACI + SoD matrix, live SQL Data Dictionary (<span class="mono">PRAGMA table_info</span>), Exception-Handling SOPs, ADRs, Printable Executive Ops Brief, and bilingual EN+NL README.</p>
-          <button class="btn fit-content" id="btnDocsOpenArch" type="button">View Architecture &amp; ERD Now</button>
+        <div class="view-header">
+          <div>
+            <h1 class="view-title">Ops Docs: Coordinator Playbooks &amp; Data Dictionary</h1>
+            <p class="view-subtitle">Process map, RACI + Maker-Checker SoD matrix, exception SOPs, and live schema dictionary queried directly from SQLite.</p>
+          </div>
+          <button id="btnDocsOpenArch" class="btn" type="button">Architecture &amp; ERD</button>
         </div>
+
+        <div class="card arch-diagram-card">
+          <svg viewBox="0 0 760 110" width="100%" role="img" aria-label="Procure-to-Pay process flow diagram">
+            <rect x="6" y="24" width="110" height="58" rx="7" fill="#ffffff" stroke="#d6d5cf"/>
+            <text x="61" y="50" text-anchor="middle" font-size="10.5" font-weight="600" fill="#2f3437">1. Forecast</text>
+            <text x="61" y="66" text-anchor="middle" font-size="9" fill="#5e6268">Weekly SES (WAPE)</text>
+
+            <line x1="116" y1="53" x2="132" y2="53" stroke="#4f6d7a" stroke-width="2" />
+            <rect x="132" y="24" width="110" height="58" rx="7" fill="#ffffff" stroke="#d6d5cf"/>
+            <text x="187" y="50" text-anchor="middle" font-size="10.5" font-weight="600" fill="#2f3437">2. MRP Draft</text>
+            <text x="187" y="66" text-anchor="middle" font-size="9" fill="#5e6268">SS / ROP / MOQ</text>
+
+            <line x1="242" y1="53" x2="258" y2="53" stroke="#4f6d7a" stroke-width="2" />
+            <rect x="258" y="24" width="114" height="58" rx="7" fill="#fbf3e4" stroke="#ebd7b0"/>
+            <text x="315" y="50" text-anchor="middle" font-size="10.5" font-weight="600" fill="#835018">3. SoD Gate</text>
+            <text x="315" y="66" text-anchor="middle" font-size="9" fill="#835018">Maker ≠ Checker</text>
+
+            <line x1="372" y1="53" x2="388" y2="53" stroke="#4f6d7a" stroke-width="2" />
+            <rect x="388" y="24" width="112" height="58" rx="7" fill="#ffffff" stroke="#d6d5cf"/>
+            <text x="444" y="50" text-anchor="middle" font-size="10.5" font-weight="600" fill="#2f3437">4. GR / ASN</text>
+            <text x="444" y="66" text-anchor="middle" font-size="9" fill="#5e6268">OTIF &amp; Dup Check</text>
+
+            <line x1="500" y1="53" x2="516" y2="53" stroke="#4f6d7a" stroke-width="2" />
+            <rect x="516" y="24" width="118" height="58" rx="7" fill="#edf3f7" stroke="#c8dce7"/>
+            <text x="575" y="50" text-anchor="middle" font-size="10.5" font-weight="600" fill="#2d5166">5. 3-Way Match</text>
+            <text x="575" y="66" text-anchor="middle" font-size="9" fill="#2d5166">PO ↔ GR ↔ Invoice</text>
+
+            <line x1="634" y1="53" x2="650" y2="53" stroke="#4f6d7a" stroke-width="2" />
+            <rect x="650" y="24" width="102" height="58" rx="7" fill="#ebf5f2" stroke="#c6e2d8"/>
+            <text x="701" y="50" text-anchor="middle" font-size="10.5" font-weight="600" fill="#235c4d">6. Audit / Pay</text>
+            <text x="701" y="66" text-anchor="middle" font-size="9" fill="#235c4d">Webhook + Log</text>
+          </svg>
+        </div>
+
+        <div class="subtabs" role="tablist" aria-label="Documentation sections">
+          <button class="subtab-btn active" data-docs-tab="raci" type="button">RACI &amp; SoD Matrix</button>
+          <button class="subtab-btn" data-docs-tab="sops" type="button">Exception SOPs</button>
+          <button class="subtab-btn" data-docs-tab="dictionary" type="button">Live Data Dictionary (26 Objects)</button>
+        </div>
+
+        <div id="docs-raci" class="card stack-sm"></div>
+        <div id="docs-sops" class="card stack-sm hidden"></div>
+        <div id="docs-dictionary" class="card stack-sm hidden"></div>
       </section>
 
       <footer class="footer-disclaimer">
-        <span><strong>Meridian Ops</strong> · Fictional company (<em>Meridian Technische Groothandel B.V.</em>) · 100% synthetic Benelux data · Zero cookies &amp; zero tracking.</span>
+        <span><strong>Meridian Ops v1.0</strong> · Fictional company (<em>Meridian Technische Groothandel B.V.</em>) · 100% synthetic Benelux data · Zero cookies &amp; zero tracking.</span>
         <span>Architected, specified &amp; validated by Deni Dosh (AI-assisted implementation) · <button class="btn btn-ghost btn-xs" id="btnFooterContact" type="button">About &amp; Author</button></span>
       </footer>
     </main>
@@ -431,17 +572,17 @@
     <!-- Mobile Bottom Tab Bar (<768px) -->
     <nav class="bottom-nav" aria-label="Mobile Navigation">
       <button class="bottom-nav-btn active" data-view="bi" type="button"><span>◈</span><span>BI</span></button>
-      <button class="bottom-nav-btn" data-view="sql" type="button"><span>⌘</span><span>SQL</span></button>
       <button class="bottom-nav-btn" data-view="replenishment" type="button"><span>↻</span><span>POs</span></button>
       <button class="bottom-nav-btn" data-view="sync" type="button"><span>⇄</span><span>Sync</span></button>
-      <button class="bottom-nav-btn" id="btnMobileArch" type="button"><span>◎</span><span>About</span></button>
+      <button class="bottom-nav-btn" data-view="sql" type="button"><span>⌘</span><span>SQL</span></button>
+      <button class="bottom-nav-btn" data-view="docs" type="button"><span>▤</span><span>Docs</span></button>
     </nav>
   </div>
 
-  <!-- Guided v0.1.1 Tour Bar -->
+  <!-- Guided 5-Step Tour Bar -->
   <div id="tourBar" class="tour-bar" role="dialog" aria-label="Guided 60-Second Tour">
     <div class="tour-step-head">
-      <span id="tourStepLabel">Step 1 of 4 · Executive BI</span>
+      <span id="tourStepLabel">Step 1 of 5</span>
       <button id="btnTourClose" class="btn btn-xs" type="button">Exit Tour</button>
     </div>
     <p id="tourStepText" class="tour-body"></p>
@@ -471,6 +612,24 @@
     </div>
   </div>
 
+  <!-- SoD Policy Lock Modal (with 1-click Role Switch) -->
+  <div id="sodModalOverlay" class="overlay center" role="dialog" aria-modal="true" aria-labelledby="sodModalTitle">
+    <div class="modal-box narrow">
+      <div class="panel-head">
+        <h2 id="sodModalTitle" class="panel-title">Separation of Duties Lock</h2>
+        <button id="btnCloseSodModal" class="btn btn-xs" type="button">Close</button>
+      </div>
+      <div class="panel-body">
+        <div id="sodModalMessage" class="sod-lock-box"></div>
+        <p class="text-muted-sm">This guard is enforced inside Python before SQLite writes occur, and blocked attempts are recorded in <span class="mono">audit_log</span>.</p>
+      </div>
+      <div class="panel-foot">
+        <button id="btnSodCancel" class="btn" type="button">Stay in Current Role</button>
+        <button id="btnSodSwitch" class="btn btn-primary" type="button">Switch Role &amp; Test</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Architecture & ERD Modal -->
   <div id="archModalOverlay" class="overlay center" role="dialog" aria-modal="true" aria-labelledby="archModalTitle">
     <div class="modal-box">
@@ -480,13 +639,13 @@
       </div>
       <div class="panel-body">
         <p class="text-body-sm">
-          Pure Python 3.12+ stdlib and SQLite run both natively in CI (<span class="mono">pytest</span> + prebuilt static <span class="mono">.sqlite</span>) and inside your browser via a pinned <strong>Pyodide v0.26.4 Web Worker</strong> (<span class="mono">loadPackage("sqlite3")</span>). No backend servers, no cookies, no third-party font requests.
+          Pure Python 3.12+ stdlib and SQLite run both natively in CI (<span class="mono">pytest</span> / <span class="mono">unittest</span> + prebuilt <span class="mono">.sqlite</span>) and inside your browser via a pinned <strong>Pyodide v0.26.4 Web Worker</strong> (<span class="mono">loadPackage("sqlite3")</span>) with IndexedDB persistence. Zero servers, zero cookies, zero external font CDNs.
         </p>
         <div class="card arch-diagram-card">
           <svg viewBox="0 0 680 120" width="100%" role="img" aria-label="Dual-runtime architecture flow diagram">
             <rect x="6" y="20" width="145" height="72" rx="8" fill="#ffffff" stroke="#d6d5cf"/>
             <text x="78" y="49" text-anchor="middle" font-size="11" font-weight="600" fill="#2f3437">Browser UI (Static)</text>
-            <text x="78" y="67" text-anchor="middle" font-size="9.5" fill="#5e6268">Prod CSS + ECharts</text>
+            <text x="78" y="67" text-anchor="middle" font-size="9.5" fill="#5e6268">2 Themes + ECharts</text>
             <text x="78" y="81" text-anchor="middle" font-size="9.5" fill="#235c4d">&lt;15KB preview &lt;200ms</text>
 
             <line x1="152" y1="56" x2="188" y2="56" stroke="#4f6d7a" stroke-width="2" />
@@ -501,9 +660,9 @@
             <polygon points="387,56 380,52 380,60" fill="#4f6d7a" />
 
             <rect x="389" y="20" width="142" height="72" rx="8" fill="#ffffff" stroke="#d6d5cf"/>
-            <text x="460" y="49" text-anchor="middle" font-size="11" font-weight="600" fill="#2f3437">SQLite Virtual FS</text>
+            <text x="460" y="49" text-anchor="middle" font-size="11" font-weight="600" fill="#2f3437">SQLite + IndexedDB</text>
             <text x="460" y="67" text-anchor="middle" font-size="9.5" fill="#5e6268">16 tables · 10 views</text>
-            <text x="460" y="81" text-anchor="middle" font-size="9.5" fill="#235c4d">Date-shifted to today</text>
+            <text x="460" y="81" text-anchor="middle" font-size="9.5" fill="#235c4d">Saved locally per tab</text>
 
             <line x1="532" y1="56" x2="558" y2="56" stroke="#4f6d7a" stroke-width="2" />
             <polygon points="558,56 551,52 551,60" fill="#4f6d7a" />
@@ -518,13 +677,13 @@
           <strong>16 OLTP Tables:</strong> <span class="mono">warehouses</span>, <span class="mono">suppliers</span>, <span class="mono">skus</span>, <span class="mono">inventory_erp</span>, <span class="mono">inventory_wms</span>, <span class="mono">sales_orders_daily</span>, <span class="mono">sku_forecasts</span>, <span class="mono">purchase_orders</span>, <span class="mono">asn_receipts</span>, <span class="mono">supplier_invoices</span>, <span class="mono">pipeline_runs</span>, <span class="mono">reconciliation_exceptions</span>, <span class="mono">governance_rules</span>, <span class="mono">outbound_dispatches</span>, <span class="mono">audit_log</span>, <span class="mono">saved_sql_queries</span>.
         </div>
         <div class="text-detail-sm">
-          <strong>Ownership Note:</strong> Architected, specified, and validated by Deni Dosh with AI-assisted implementation. Every SQL view, formula, and governance rule is inspectable in the app.
+          <strong>Ownership Note:</strong> Architected, specified, and validated by Deni Dosh with AI-assisted implementation. Every SQL view, formula, and governance rule is inspectable directly inside the app.
         </div>
       </div>
     </div>
   </div>
 
-  <!-- About / Author Modal (no broken placeholder URLs) -->
+  <!-- About / Author & Mobile Quick Actions Modal -->
   <div id="contactModalOverlay" class="overlay center" role="dialog" aria-modal="true" aria-labelledby="contactModalTitle">
     <div class="modal-box narrow">
       <div class="panel-head">
@@ -533,15 +692,18 @@
       </div>
       <div class="panel-body">
         <p class="text-body-sm">
-          <strong>Operations &amp; Business Systems Coordinator</strong> · Process Automation · BI &amp; Data Analysis (SQL, Python, ERP/P2P Controls). Based in the Netherlands (Randstad / Benelux).
+          <strong>Operations &amp; Business Systems Coordinator</strong> · Process Automation · BI &amp; Data Analysis (Python, SQL, ERP/P2P Controls). Based in the Netherlands (Randstad / Benelux).
         </p>
         <div class="stack-sm">
-          <button id="btnContactCopyPitch" class="btn btn-primary" type="button">Copy 1-Line Recruiter Summary</button>
-          <button id="btnContactOpenArch" class="btn" type="button">Inspect Dual-Runtime Architecture &amp; ERD</button>
-          <button id="btnContactOpenSql" class="btn" type="button">Jump to Read-Only SQL Workbench</button>
+          <button id="btnContactCopyPitch" class="btn btn-primary" type="button">Copy Short Tool Intro</button>
+          <button id="btnContactOpenArch" class="btn" type="button">View Dual-Runtime Architecture &amp; ERD</button>
+          <button id="btnContactExportXlsx" class="btn" type="button">Download Excel Workbook (.xlsx)</button>
+          <button id="btnContactExportSqlite" class="btn" type="button">Download Live SQLite DB (.sqlite)</button>
+          <button id="btnContactToggleTheme" class="btn" type="button">Toggle Theme (Notion ↔ DDG)</button>
+          <button id="btnContactReset" class="btn btn-ghost" type="button">Reset Demo Database</button>
         </div>
         <p class="text-muted-sm">
-          Privacy note: Meridian Ops uses local system fonts, zero cookies, and zero third-party analytics. Direct LinkedIn, GitHub, and CV links are published alongside the repository README once deployed.
+          Built with local system fonts, zero cookies, and zero third-party analytics. Full documentation lives in <span class="mono">README.md</span> and <span class="mono">docs/</span>.
         </p>
       </div>
     </div>
@@ -556,7 +718,7 @@
       </div>
       <div class="panel-body">
         <p class="text-body-sm">
-          Allowed for <strong>all roles</strong> (Ops Coordinator, Procurement Approver, Systems Admin). This rebuilds the deterministic Benelux SQLite seed and shifts all dates to today.
+          Available to <strong>all roles</strong>. Clears your local IndexedDB snapshot, rebuilds the deterministic Benelux SQLite seed, and shifts all dates to today.
         </p>
       </div>
       <div class="panel-foot">
@@ -568,7 +730,9 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script src="./js/idb.js" defer></script>
   <script src="./js/charts.js" defer></script>
+  <script src="./js/views_ops.js" defer></script>
   <script src="./js/app.js" defer></script>
 </body>
 </html>

@@ -3,9 +3,9 @@ DELETE FROM saved_sql_queries;
 INSERT INTO saved_sql_queries (query_id, title, category, description, sql_text) VALUES
 (
     'Q01',
-    'Executive KPIs & Automation ROI',
+    'Executive KPIs & Impact Strip',
     'Executive BI',
-    'Single-row network rollup across Fill Rate, Supplier OTIF, Stockout Risk, 3-Way Match holds, and modeled Automation Impact ROI.',
+    'Single-row network rollup across Fill Rate, Supplier OTIF, Stockout Risk, dynamic 3-Way Match holds, and auditable impact metrics.',
     'SELECT * FROM v_executive_kpis;'
 ),
 (
@@ -22,7 +22,7 @@ LIMIT 15;'
     'Q03',
     'ABC / XYZ Segmentation Summary',
     'Analytics',
-    'Uses cumulative revenue window function (SUM OVER) and demand coefficient of variation (CV) to group all 60 SKUs.',
+    'Uses a cumulative revenue window function (SUM OVER) and full 365-day demand coefficient of variation (CV) to group all 60 SKUs.',
     'SELECT abc_xyz_class, COUNT(*) AS sku_count, ROUND(SUM(annual_revenue_eur), 2) AS revenue_eur, ROUND(AVG(cv), 2) AS avg_cv
 FROM v_abc_xyz_matrix
 GROUP BY abc_xyz_class
@@ -41,7 +41,7 @@ ORDER BY otif_rank ASC;'
     'Q05',
     'Three-Way Match Invoice Holds',
     'P2P Controls',
-    'Exposes supplier invoices held for price variance, short-shipped Goods Receipt quantity, or missing GR/ASN.',
+    'Exposes supplier invoices dynamically held for price variance, short-shipped Goods Receipt quantity, or missing GR/ASN.',
     'SELECT invoice_id, po_id, asn_id, hub_code, sku_id, supplier_name, po_qty, gr_passed_qty, billed_qty, price_var_pct, qty_var, exposure_eur, match_status, hold_reason
 FROM v_three_way_match
 WHERE match_status IN (''PRICE_HOLD'', ''QTY_HOLD'', ''NO_GR_HOLD'')
@@ -58,10 +58,10 @@ ORDER BY stockout_risk_30d_eur DESC, est_po_excl_vat_eur DESC;'
 ),
 (
     'Q07',
-    'Forecast Accuracy (MAPE & Bias) by Class',
+    'Forecast Accuracy (WAPE & Bias) by Class',
     'Forecasting',
-    'Evaluates pure-stdlib Exponential Smoothing & Seasonal-Naive backtest error across ABC/XYZ demand segments.',
-    'SELECT abc_xyz_class, model_name, COUNT(*) AS series_count, ROUND(AVG(mape_pct), 1) AS avg_mape_pct, ROUND(AVG(bias_pct), 1) AS avg_bias_pct
+    'Evaluates pure-stdlib weekly Exponential Smoothing (SES) backtest error and bias across ABC/XYZ demand segments.',
+    'SELECT abc_xyz_class, model_name, COUNT(*) AS series_count, ROUND(AVG(mape_pct), 1) AS avg_wape_pct, ROUND(AVG(bias_pct), 1) AS avg_bias_pct
 FROM v_forecast_accuracy
 GROUP BY abc_xyz_class, model_name
 ORDER BY abc_xyz_class ASC;'
